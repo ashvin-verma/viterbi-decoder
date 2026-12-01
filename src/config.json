@@ -39,6 +39,11 @@
   "//": "so a tt-only resizer never sees the ss_125C violation and never fixes it.",
   "RSZ_CORNERS": ["max_ss_125C_3v00", "nom_ss_125C_3v00", "min_ss_125C_3v00"],
 
+  "//": "Post-CTS repair_timing reported no violations while signoff ss_125C was -5 ns:",
+  "//": "make the slow corner the default and also repair after global routing.",
+  "DEFAULT_CORNER": "max_ss_125C_3v00",
+  "RUN_POST_GRT_RESIZER_TIMING": true,
+
 
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
 
