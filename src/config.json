@@ -33,7 +33,7 @@
 
   "//": "LibreLane 3 picks gf180 delay cells (dlyb_1, ~4-5 ns at ss_125C) as fanout",
   "//": "buffers; four of them cost ~18 ns on the worst path. Keep them out of repair.",
-  "EXTRA_EXCLUDED_CELLS": ["gf180mcu_fd_sc_mcu7t5v0__dly*"],
+  "EXTRA_EXCLUDED_CELLS": ["gf180mcu_fd_sc_mcu7t5v0__dly*", "gf180mcu_fd_sc_mcu7t5v0__buf_1", "gf180mcu_fd_sc_mcu7t5v0__clkbuf_1"],
 
 
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
