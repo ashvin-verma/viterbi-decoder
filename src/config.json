@@ -17,7 +17,7 @@
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
-  "CLOCK_PERIOD": 35,
+  "CLOCK_PERIOD": 40,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
@@ -35,14 +35,19 @@
   "//": "buffers; four of them cost ~18 ns on the worst path. Keep them out of repair.",
   "EXTRA_EXCLUDED_CELLS": ["gf180mcu_fd_sc_mcu7t5v0__dly*"],
 
-  "//": "Repair timing at the slow corner: at nom_tt the 35 ns path has +13.9 ns slack,",
-  "//": "so a tt-only resizer never sees the ss_125C violation and never fixes it.",
+  "//": "Repair timing at the slow corners: nom_tt has >13 ns slack, so a tt-only",
+  "//": "resizer never sees the ss_125C violations.",
   "RSZ_CORNERS": ["max_ss_125C_3v00", "nom_ss_125C_3v00", "min_ss_125C_3v00"],
 
-  "//": "Post-CTS repair_timing reported no violations while signoff ss_125C was -5 ns:",
+  "//": "Post-CTS repair_timing saw no violations while signoff ss_125C failed:",
   "//": "make the slow corner the default and also repair after global routing.",
   "DEFAULT_CORNER": "max_ss_125C_3v00",
   "RUN_POST_GRT_RESIZER_TIMING": true,
+
+  "//": "The resizer's placement/global-route parasitic estimate is ~5 ns optimistic",
+  "//": "against post-route signoff at ss_125C, so make it aim for a shorter period.",
+  "PL_RESIZER_SETUP_SLACK_MARGIN": 10,
+  "GRT_RESIZER_SETUP_SLACK_MARGIN": 10,
 
 
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
