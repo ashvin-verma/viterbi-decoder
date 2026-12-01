@@ -7,11 +7,11 @@ import random
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, FallingEdge, Timer
+from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge
 
 GL_TEST = os.environ.get("GATES") == "yes"
-# Gate-level sim uses unit gate delays, so give combinational outputs time to settle.
-HALF = 50 if GL_TEST else 5
+# tb.v also drives clk with a 10 ns period, so the cocotb clock must match it.
+PERIOD_NS = 10
 
 ASM = bytes.fromhex("1ACFFC1D")
 # First bytes of the CCSDS pseudo-randomizer sequence (131.0-B, all-ones seed)
@@ -77,7 +77,7 @@ def test_reference_self_check():
 # ------------------------------- driver --------------------------------
 async def _start(dut, rand_en, bypass):
     test_reference_self_check()
-    cocotb.start_soon(Clock(dut.clk, 2 * HALF, unit="ns").start())
+    cocotb.start_soon(Clock(dut.clk, PERIOD_NS, unit="ns").start())
     dut.ena.value = 1
     dut.uio_in.value = 0
     dut.ui_in.value = 0
@@ -98,8 +98,8 @@ async def _run(dut, frames, rand_en, bypass, ready_prob=1.0, seed=1):
     want = reference(frames, rand_en, bypass)
     queue = [(b, i == 0) for fr in frames for i, b in enumerate(fr)]
     got, qi, idle = [], 0, 0
-    # Drive on the falling edge; check handshakes with the values held just
-    # before the rising edge (in_ready is combinational on in_first).
+    # Drive on the falling edge; check handshakes with the values seen at the
+    # rising edge (in_ready is combinational on in_first).
     while len(got) < len(want):
         await FallingEdge(dut.clk)
         # drive this cycle
@@ -111,7 +111,7 @@ async def _run(dut, frames, rand_en, bypass, ready_prob=1.0, seed=1):
         if rng.random() < ready_prob:
             v |= 1 << 4
         dut.ui_in.value = v
-        await Timer(HALF - 1, unit="ns")   # settle, still before the rising edge
+        await RisingEdge(dut.clk)          # values read here are the pre-edge ones
         uo = int(dut.uo_out.value)
         if (v & 1) and (uo & 1):
             qi += 1
