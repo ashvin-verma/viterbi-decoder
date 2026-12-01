@@ -42,6 +42,9 @@ module tt_um_ashvin_viterbi #(
   // ---------------------------------------------------------------
   wire mode = ui_in[7];
 
+  // ui_in[6] = 1 selects the CCSDS transmitter (ccsds_tx); the decoder is idle.
+  wire tx = ui_in[6];
+
   // Reset (active-high for internal modules)
   wire rst_i = ~rst_n;
 
@@ -161,9 +164,9 @@ module tt_um_ashvin_viterbi #(
   //   ui_in[3]     = force_state0 (tail termination)
   //   ui_in[4]     = read_ack
   // ---------------------------------------------------------------
-  assign unp_in_valid = mode ? ui_in[0]    : 1'b0;
+  assign unp_in_valid = (mode && !tx) ? ui_in[0] : 1'b0;
   assign unp_in_byte  = mode ? uio_in[7:0] : 8'b0;
-  assign pck_out_ready = mode ? ui_in[4]   : 1'b0;
+  assign pck_out_ready = (mode && !tx) ? ui_in[4] : 1'b0;
 
   // ---------------------------------------------------------------
   // Busy / Done indicators for Mode 1
@@ -178,9 +181,9 @@ module tt_um_ashvin_viterbi #(
   // ---------------------------------------------------------------
   // Mode 0: raw streaming from ui_in
   // Mode 1: from sym_unpacker (4x for RATE=2, 2x3 for RATE=3)
-  assign rx_sym_valid_i = mode ? unp_rx_sym_valid : ui_in[0];
+  assign rx_sym_valid_i = tx ? 1'b0 : mode ? unp_rx_sym_valid : ui_in[0];
   assign rx_sym_i       = mode ? unp_rx_sym       : ui_in[RATE:1];
-  assign force_state0_i = ui_in[3]; // same pin in both modes
+  assign force_state0_i = ui_in[3] && !tx; // same pin in modes 0 and 1
 
   // ---------------------------------------------------------------
   // Output mux
@@ -199,11 +202,38 @@ module tt_um_ashvin_viterbi #(
   //   uo_out[4] = done
   //   uo_out[7:5] = 0
 
-  assign uo_out[0] = mode ? unp_in_ready     : dec_bit_valid_i;
-  assign uo_out[1] = mode ? pck_out_valid     : dec_bit_i;
-  assign uo_out[2] = rx_sym_ready_i; // visible in both modes
-  assign uo_out[3] = mode ? batch_busy        : 1'b0;
-  assign uo_out[4] = mode ? batch_done        : 1'b0;
+  // ---------------------------------------------------------------
+  // CCSDS transmit mode (ui_in[6] = 1)
+  //   uio_in[7:0] = data byte (uio is all inputs in this mode)
+  //   ui_in[0] = byte_valid   ui_in[1] = first byte of frame (ASM first)
+  //   ui_in[2] = randomizer on   ui_in[4] = symbol out_ready
+  //   ui_in[5] = bypass convolutional encoder
+  //   uo_out[0] = byte_in_ready  uo_out[1] = sym_valid
+  //   uo_out[3:2] = {G1, G2 inverted}  uo_out[4] = first symbol of an ASM
+  // ---------------------------------------------------------------
+  wire       tx_in_ready, tx_out_valid, tx_out_first;
+  wire [1:0] tx_out_sym;
+
+  ccsds_tx ccsds_tx_inst (
+    .clk         (clk),
+    .rst         (rst_i | ~tx),
+    .rand_en     (ui_in[2]),
+    .conv_bypass (ui_in[5]),
+    .in_valid    (ui_in[0]),
+    .in_first    (ui_in[1]),
+    .in_byte     (uio_in),
+    .in_ready    (tx_in_ready),
+    .out_valid   (tx_out_valid),
+    .out_sym     (tx_out_sym),
+    .out_first   (tx_out_first),
+    .out_ready   (ui_in[4])
+  );
+
+  assign uo_out[0] = tx ? tx_in_ready    : mode ? unp_in_ready  : dec_bit_valid_i;
+  assign uo_out[1] = tx ? tx_out_valid   : mode ? pck_out_valid : dec_bit_i;
+  assign uo_out[2] = tx ? tx_out_sym[0]  : rx_sym_ready_i;
+  assign uo_out[3] = tx ? tx_out_sym[1]  : mode ? batch_busy    : 1'b0;
+  assign uo_out[4] = tx ? tx_out_first   : mode ? batch_done    : 1'b0;
   assign uo_out[7:5] = 3'b0;
 
   // ---------------------------------------------------------------
@@ -211,12 +241,12 @@ module tt_um_ashvin_viterbi #(
   // ---------------------------------------------------------------
   // Mode 0: uio unused (all inputs)
   // Mode 1: uio_out = packer output byte (all outputs)
-  assign uio_out = mode ? pck_out_byte : 8'h00;
-  assign uio_oe  = mode ? 8'hFF       : 8'h00;
+  assign uio_out = (mode && !tx) ? pck_out_byte : 8'h00;
+  assign uio_oe  = (mode && !tx) ? 8'hFF       : 8'h00;
 
   // ---------------------------------------------------------------
   // Unused signals
   // ---------------------------------------------------------------
-  wire _unused = &{ena, ui_in[6:5], 1'b0};
+  wire _unused = &{ena, 1'b0};
 
 endmodule

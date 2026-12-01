@@ -31,6 +31,7 @@ project:
     - "sym_unpacker_2x3.v"
     - "bit_packer_8x.v"
     - "conv_encoder.v"
+    - "ccsds_tx.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
