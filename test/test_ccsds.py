@@ -125,6 +125,7 @@ async def _run(dut, frames, rand_en, bypass, ready_prob=1.0, seed=1):
         assert g == w, f"symbol {k}: got {g} want {w}"
     dut._log.info("CCSDS TX: %d frames, %d symbols match (rand=%d bypass=%d ready=%.2f)",
                   len(frames), len(got), rand_en, bypass, ready_prob)
+    return got
 
 
 def _frames(seed, n, lo=4, hi=40):
@@ -159,3 +160,20 @@ async def test_ccsds_tx_backpressure(dut):
 async def test_ccsds_tx_randomizer_full_period(dut):
     """A 300-byte all-zero frame exposes the randomizer sequence past its 255-bit period."""
     await _run(dut, [bytes(300)], rand_en=1, bypass=1)
+
+
+@cocotb.test()
+async def test_ccsds_tx_dump_for_ots_decoder(dut):
+    """Eight 223-byte frames through the full chain. With CCSDS_DUMP=<dir>, the
+    chip's symbols and the payloads are written out so an off-the-shelf CCSDS
+    decoder (gr-satellites) can check them independently."""
+    frames = _frames(21, 8, lo=223, hi=224)
+    got = await _run(dut, frames, rand_en=1, bypass=0)
+    out = os.environ.get("CCSDS_DUMP")
+    if out:
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, "symbols.bin"), "wb") as fh:
+            # one byte per channel bit, G1 then (inverted) G2, as sent on air
+            fh.write(bytes(b for sym, _ in got for b in (sym >> 1, sym & 1)))
+        with open(os.path.join(out, "frames.bin"), "wb") as fh:
+            fh.write(b"".join(frames))
