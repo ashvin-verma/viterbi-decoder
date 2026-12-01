@@ -21,7 +21,7 @@ PROJECT_SOURCES = project.v \
 	bit_packer_8x.v \
 	conv_encoder.v
 
-# PDK selection for gate-level sims (set PDK=ihp-sg13g2 or PDK=sky130A)
+# PDK selection for gate-level sims (set PDK=ihp-sg13g2, PDK=gf180mcuD or PDK=sky130A)
 
 ifneq ($(GATES),yes)
 
@@ -42,6 +42,11 @@ ifeq ($(PDK),ihp-sg13g2)
 # IHP SG13G2 PDK
 COMPILE_ARGS    += -gno-specify
 VERILOG_SOURCES += $(PWD)/sg13g2_stdcell_functional.v
+else ifeq ($(PDK),gf180mcuD)
+# GF180MCU PDK
+COMPILE_ARGS    += -DUSE_POWER_PINS
+VERILOG_SOURCES += $(PDK_ROOT)/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/verilog/primitives.v
+VERILOG_SOURCES += $(PDK_ROOT)/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/verilog/gf180mcu_fd_sc_mcu7t5v0.v
 else
 # Sky130 PDK
 COMPILE_ARGS    += -DUSE_POWER_PINS
@@ -67,7 +72,7 @@ else ifeq ($(TB_K),5)
 COMPILE_ARGS += -DTB_K_VAL=5 -DTB_D_VAL=24 -DTB_G0_VAL=19 -DTB_G1_VAL=29
 SIM_BUILD = sim_build/rtl_k5
 else ifeq ($(TB_K),7)
-COMPILE_ARGS += -DTB_K_VAL=7 -DTB_D_VAL=32 -DTB_G0_VAL=121 -DTB_G1_VAL=91
+COMPILE_ARGS += -DTB_K_VAL=7 -DTB_D_VAL=42 -DTB_G0_VAL=121 -DTB_G1_VAL=91
 SIM_BUILD = sim_build/rtl_k7
 endif
 endif
