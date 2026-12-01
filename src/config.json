@@ -46,8 +46,8 @@
 
   "//": "The resizer's placement/global-route parasitic estimate is ~5 ns optimistic",
   "//": "against post-route signoff at ss_125C, so make it aim for a shorter period.",
-  "_RESIZER_SETUP_SLACK_MARGIN": 15,
-  "_RESIZER_SETUP_SLACK_MARGIN": 15,
+  "PL_RESIZER_SETUP_SLACK_MARGIN": 15,
+  "GRT_RESIZER_SETUP_SLACK_MARGIN": 15,
 
 
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
