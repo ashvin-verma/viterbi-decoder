@@ -17,7 +17,7 @@
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
-  "CLOCK_PERIOD": 60,
+  "CLOCK_PERIOD": 70,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
@@ -46,8 +46,8 @@
 
   "//": "The resizer's placement/global-route parasitic estimate is ~5 ns optimistic",
   "//": "against post-route signoff at ss_125C, so make it aim for a shorter period.",
-  "PL_RESIZER_SETUP_SLACK_MARGIN": 12,
-  "GRT_RESIZER_SETUP_SLACK_MARGIN": 12,
+  "_RESIZER_SETUP_SLACK_MARGIN": 15,
+  "_RESIZER_SETUP_SLACK_MARGIN": 15,
 
 
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
