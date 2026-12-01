@@ -17,7 +17,7 @@
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
-  "CLOCK_PERIOD": 55,
+  "CLOCK_PERIOD": 60,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
@@ -38,6 +38,11 @@
   "//": "Repair timing at the slow corners: nom_tt has >13 ns slack, so a tt-only",
   "//": "resizer never sees the ss_125C violations.",
   "RSZ_CORNERS": ["max_ss_125C_3v00", "nom_ss_125C_3v00", "min_ss_125C_3v00"],
+
+  "//": "Post-CTS repair_timing saw no violations while signoff ss_125C failed:",
+  "//": "make the slow corner the default and also repair after global routing.",
+  "DEFAULT_CORNER": "max_ss_125C_3v00",
+  "RUN_POST_GRT_RESIZER_TIMING": true,
 
 
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
