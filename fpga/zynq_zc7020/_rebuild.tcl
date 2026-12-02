@@ -3,6 +3,18 @@ set proj_name "viterbi_ps7"
 
 open_project "$proj_dir/$proj_name.xpr"
 
+# Projects created before an RTL refactor lack newer source files: add any
+# src/*.v the project doesn't have yet (SystemVerilog, like the rest).
+set rtl_src [file normalize "../../src"]
+foreach f {pm_shift.v survivor_latch.v} {
+    set p "$rtl_src/$f"
+    if {[file exists $p] && [llength [get_files -quiet $p]] == 0} {
+        add_files -norecurse -fileset sources_1 $p
+        set_property file_type SystemVerilog [get_files $p]
+        puts ">>> Added $f to project"
+    }
+}
+
 # Re-synthesize and implement
 puts ">>> Resynthesizing..."
 reset_run synth_1
