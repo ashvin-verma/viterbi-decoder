@@ -208,6 +208,7 @@ module tt_um_ashvin_viterbi #(
   //   ui_in[0] = byte_valid   ui_in[1] = first byte of frame (ASM first)
   //   ui_in[2] = randomizer on   ui_in[4] = symbol out_ready
   //   ui_in[5] = bypass convolutional encoder
+  //   ui_in[3] = Reed-Solomon (255,223) on: 223-byte frames, 32 parity bytes added
   //   uo_out[0] = byte_in_ready  uo_out[1] = sym_valid
   //   uo_out[3:2] = {G1, G2 inverted}  uo_out[4] = first symbol of an ASM
   // ---------------------------------------------------------------
@@ -219,6 +220,7 @@ module tt_um_ashvin_viterbi #(
     .rst         (rst_i | ~tx),
     .rand_en     (ui_in[2]),
     .conv_bypass (ui_in[5]),
+    .rs_en       (ui_in[3]),
     .in_valid    (ui_in[0]),
     .in_first    (ui_in[1]),
     .in_byte     (uio_in),

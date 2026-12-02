@@ -40,7 +40,7 @@ pinout:
   ui[0]: "M0:rx_sym_valid / M1:byte_valid"
   ui[1]: "M0:rx_sym[0]"
   ui[2]: "M0:rx_sym[1]"
-  ui[3]: "force_state0 (both modes)"
+  ui[3]: "force_state0 (decoder) / RS(255,223) enable (TX)"
   ui[4]: "M1:read_ack"
   ui[5]: "(unused)"
   ui[6]: "(unused)"
