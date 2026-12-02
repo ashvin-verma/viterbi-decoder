@@ -66,7 +66,7 @@ class ViterbiTL(params: ViterbiMMIOParams, beatBytes: Int)(implicit p: Parameter
 
       val status = Cat(stream.io.status.idle, stream.io.bit.valid, stream.io.sym.ready)
       val count  = Cat(stream.io.status.bitCount.pad(16), stream.io.status.symCount.pad(16))
-      val info   = Cat((if (cp.normalize) 1 else 0).U(1.W), cp.metricWidth.U(8.W), cp.rate.U(4.W),
+      val info   = Cat((if (cp.acs == viterbi.ModuloAcs) 1 else 0).U(1.W), (if (cp.normalize) 1 else 0).U(1.W), cp.pmWidth.U(8.W), cp.rate.U(4.W),
                        cp.tracebackDepth.U(8.W), cp.k.U(8.W))
 
       node.regmap(
@@ -78,7 +78,7 @@ class ViterbiTL(params: ViterbiMMIOParams, beatBytes: Int)(implicit p: Parameter
         0x08 -> Seq(RegField.w(cp.symbolWidth, stream.io.sym, RegFieldDesc("sym", "symbol FIFO push"))),
         0x0C -> Seq(RegField.r(1, bitOut, RegFieldDesc("bit", "decoded bit FIFO pop", volatile = true))),
         0x10 -> Seq(RegField.r(32, count, RegFieldDesc("count", "FIFO occupancy", volatile = true))),
-        0x14 -> Seq(RegField.r(29, info, RegFieldDesc("info", "K, D, RATE, Wm, NORM")))
+        0x14 -> Seq(RegField.r(30, info, RegFieldDesc("info", "K, D, RATE, Wm, NORM, MOD")))
       )
     }
   }

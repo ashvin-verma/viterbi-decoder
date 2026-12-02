@@ -33,9 +33,8 @@ class ViterbiTLHarness(implicit p: Parameters) extends LazyModule {
 object ElaborateViterbiTL extends App {
   implicit val p: Parameters = Parameters.empty.alterPartial { case MonitorsEnabled => false }
   val out = args.headOption.getOrElse("generated/chipyard")
-  circt.stage.ChiselStage.emitSystemVerilogFile(
-    LazyModule(new ViterbiTLHarness).module,
-    args = Array("--target-dir", out),
-    firtoolOpts = viterbi.Emit.firtoolOpts)
+  // One file, including the inline latch-array BlackBox (viterbi.Emit.emit).
+  viterbi.Emit.write(java.nio.file.Paths.get(out, "ViterbiTLHarness.sv"),
+    viterbi.Emit.emit(LazyModule(new ViterbiTLHarness).module))
   println(s"wrote $out")
 }

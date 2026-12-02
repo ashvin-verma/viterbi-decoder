@@ -82,8 +82,8 @@ module tb_viterbi_tl;
     reset = 0;
 
     rd(BASE + 15'h14, v);
-    $display("INFO = %h (K=%0d D=%0d RATE=%0d Wm=%0d NORM=%0d)", v, v[7:0], v[15:8], v[19:16], v[27:20], v[28]);
-    if (v !== {3'b0, 1'b1, 8'd8, 4'd2, 8'd32, 8'd7}) begin $display("FAIL: INFO"); $finish; end
+    $display("INFO = %h (K=%0d D=%0d RATE=%0d Wm=%0d NORM=%0d MOD=%0d)", v, v[7:0], v[15:8], v[19:16], v[27:20], v[28], v[29]);
+    if (v !== {2'b0, 1'b1, 1'b0, 8'd6, 4'd2, 8'd32, 8'd7}) begin $display("FAIL: INFO"); $finish; end
 
     wr(BASE + 15'h04, 32'h2);   // soft reset
     wr(BASE + 15'h04, 32'h0);   // force_state0 = 0
