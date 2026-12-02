@@ -15,6 +15,17 @@ set proj_name "viterbi_ps7"
 
 open_project "$proj_dir/$proj_name.xpr"
 
+# Projects created before the new core lack its files (as in _rebuild.tcl).
+set rtl_src [file normalize "../../src"]
+foreach f {pm_shift.v survivor_latch.v} {
+    set p "$rtl_src/$f"
+    if {[file exists $p] && [llength [get_files -quiet $p]] == 0} {
+        add_files -norecurse -fileset sources_1 $p
+        set_property file_type SystemVerilog [get_files $p]
+        puts ">>> Added $f to project"
+    }
+}
+
 # K configs: {K D G0_dec G1_dec BER_LANES}
 # Optional: set ::env(K_LIST) "7 9" to build a subset.
 set k_configs {
