@@ -45,7 +45,7 @@ class ViterbiCoreSpec extends AnyFlatSpec {
   }
 
   def check(p: ViterbiParams, n: Int, errorRate: Double, seed: Int,
-            soft: Option[Int] = None, normCheck: Boolean = false): Unit = {
+            soft: Option[Int] = None, maxBitErrors: Option[Int] = None): Unit = {
     val rnd  = new Random(seed)
     val info = Seq.fill(n)(rnd.nextInt(2))
     val hard = ReferenceModel.encode(p.copy(branchMetric = HardHamming), info) ++
@@ -75,7 +75,16 @@ class ViterbiCoreSpec extends AnyFlatSpec {
     assert(hw.size == syms.size - p.tracebackDepth + 1)
     if (errorRate == 0.0)
       assert(hw.take(n) == info, s"${p.name}: noiseless stream did not decode")
+    maxBitErrors.foreach { max =>
+      val errs = hw.take(n).zip(info).count { case (a, b) => a != b }
+      val chan = hard.zip(noisy).count { case (a, b) => a != b }
+      ViterbiCoreSpec.this.info(s"${p.name}: $chan channel errors, $errs decoded bit errors in $n bits")
+      assert(errs <= max, s"${p.name}: $errs decoded bit errors (allowed $max)")
+    }
   }
+
+  val k7r4 = ViterbiParams(generatorsOctal = Seq("171", "133", "165", "117"))
+  val k5r5 = ViterbiParams(k = 5, tracebackDepth = 24, generatorsOctal = Seq("25", "27", "33", "35", "37"))
 
   behavior of "ViterbiCore"
 
@@ -89,6 +98,13 @@ class ViterbiCoreSpec extends AnyFlatSpec {
     check(ViterbiParams.k5.copy(metricWidth = 6, normalize = false), 400, 0.1, 6)
   it should "match the model for a rate-1/3 code (K=7, 133/171/165)" in
     check(ViterbiParams(generatorsOctal = Seq("133", "171", "165")), 300, 0.05, 7)
+  it should "decode rate 1/4 (K=7, 171/133/165/117) noiselessly" in check(k7r4, 150, 0.0, 12)
+  it should "match the model and correct errors at rate 1/4 (K=7)" in
+    check(k7r4, 300, 0.10, 13, maxBitErrors = Some(0))
+  it should "match the model and correct errors at rate 1/5 (K=5, 25/27/33/35/37)" in
+    check(k5r5, 400, 0.10, 14, maxBitErrors = Some(0))
+  it should "match the model at rate 1/5 with 2-bit soft symbols (Wm=9)" in
+    check(k5r5.copy(branchMetric = SoftDecision(2), metricWidth = 9), 300, 0.3, 15, soft = Some(2))
   it should "match the model with a non-power-of-two depth (K=5, D=21)" in
     check(ViterbiParams.k5.copy(tracebackDepth = 21), 300, 0.05, 8)
   it should "decode noiseless 3-bit soft symbols (K=5)" in
@@ -126,6 +142,44 @@ class ViterbiCoreSpec extends AnyFlatSpec {
       assert(dut.io.status.idle.peek().litToBoolean || got.size == model.size)
     }
     assert(got == model)
+  }
+
+  "ViterbiParams" should "accept rate 1/2 to 1/8 and reject the rest" in {
+    val polys = Seq("171", "133", "165", "117", "135", "157", "123", "147", "175")
+    for (n <- 2 to 8) {
+      val p = ViterbiParams(generatorsOctal = polys.take(n))
+      assert(p.symbolWidth == n && p.bmWidth == chisel3.util.log2Ceil(n + 1))
+      circt.stage.ChiselStage.emitCHIRRTL(new ViterbiCore(p))
+    }
+    assertThrows[IllegalArgumentException](ViterbiParams(generatorsOctal = polys.take(1)))
+    assertThrows[IllegalArgumentException](ViterbiParams(generatorsOctal = polys))
+  }
+
+  it should "keep the legacy symbol layout and extend it for n >= 4" in {
+    val p = ViterbiParams(k = 3, generatorsOctal = Seq("1", "2", "4", "1", "2"))
+    // reg = {pred, b}; G=1 taps b, G=2 taps pred(0), G=4 taps pred(1).
+    // pred = 0b10, b = 1: c0 = 1, c1 = 0, c2 = 1, c3 = 1, c4 = 0.
+    assert(p.expectedSymbol(pred = 2, b = 1) == ((1 << 1) | (0 << 0) | (1 << 2) | (1 << 3) | (0 << 4)))
+    assert(ViterbiParams.k7.expectedSymbol(0, 1) == 3) // 171,133 both tap b
+  }
+
+  it should "derive the minimum metric width and reject smaller ones" in {
+    assert(ViterbiParams.k7.minMetricWidth == 5)           // 7*2 = 14 <= 16
+    assert(k7r4.minMetricWidth == 6)                        // 7*4 = 28 <= 32
+    assert(ViterbiParams.k5.copy(normalize = false).minMetricWidth == 4) // 5*2 = 10 < 16
+    assert(ViterbiParams.k7.copy(acs = ModuloAcs, normalize = false, metricWidth = 6).minMetricWidth == 6) // 16 > 12
+    assert(k7r4.copy(acs = ModuloAcs, normalize = false).minMetricWidth == 7) // 32 > 24
+    val e = intercept[IllegalArgumentException](ViterbiParams.k7.copy(metricWidth = 4))
+    assert(e.getMessage.contains("need at least 5"))
+    assertThrows[IllegalArgumentException](k7r4.copy(metricWidth = 5))
+    assertThrows[IllegalArgumentException](ViterbiParams.k7.copy(branchMetric = SoftDecision(4))) // 7*30 > 128
+  }
+
+  "TinyTapeoutTop" should "elaborate for rate 1/4 and 1/5 and reject 1/7" in {
+    circt.stage.ChiselStage.emitSystemVerilog(new TinyTapeoutTop(k7r4))
+    circt.stage.ChiselStage.emitSystemVerilog(new TinyTapeoutTop(k5r5))
+    assertThrows[IllegalArgumentException](circt.stage.ChiselStage.emitCHIRRTL(new TinyTapeoutTop(
+      ViterbiParams(k = 5, tracebackDepth = 24, generatorsOctal = Seq("25", "27", "33", "35", "37", "23", "31")))))
   }
 
   "Planned variants" should "fail elaboration with a pointer to their TODO" in {
