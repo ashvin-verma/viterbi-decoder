@@ -41,7 +41,7 @@ pinout:
   ui[2]: "M0:rx_sym[1]"
   ui[3]: "force_state0 (both modes)"
   ui[4]: "M1:read_ack"
-  ui[5]: "(unused)"
+  ui[5]: "M1:read_en (uio drives output byte)"
   ui[6]: "(unused)"
   ui[7]: "mode_sel (0=raw, 1=byte batch)"
 
