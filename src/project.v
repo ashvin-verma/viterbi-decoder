@@ -52,20 +52,22 @@ module tt_um_ashvin_viterbi #(
   logic        dec_bit_i;
   logic        force_state0_i;
 
+`ifdef VITERBI_DBG
+  wire [5:0] dbg_pm_core;
+  assign dbg_pm = {2'b00, dbg_pm_core};  // 6-bit modulo metrics
+`endif
+
   // ---------------------------------------------------------------
   // Viterbi core instance (shared by both modes)
   // ---------------------------------------------------------------
   tt_um_viterbi_core #(
     .K(K),
     .D(D_TB),
-    .Wm(8),
+    .Wm(6),
     .RATE(RATE),
     .G0_OCT(G0_OCT),
     .G1_OCT(G1_OCT),
-    .G2_OCT(G2_OCT),
-    // Renormalize path metrics: 8-bit saturating metrics otherwise pin at 255
-    // after ~255 channel errors in a continuous stream (test_long_stream_metric_overflow)
-    .NORM(1)
+    .G2_OCT(G2_OCT)
   ) viterbi_core_inst (
     .clk           (clk),
     .rst           (rst_i),
@@ -76,7 +78,7 @@ module tt_um_ashvin_viterbi #(
     .dec_bit       (dec_bit_i),
     .force_state0  (force_state0_i)
 `ifdef VITERBI_DBG
-    , .dbg_sweep (dbg_sweep), .dbg_idx (dbg_idx), .dbg_pm (dbg_pm)
+    , .dbg_sweep (dbg_sweep), .dbg_idx (dbg_idx), .dbg_pm (dbg_pm_core)
     , .dbg_surv  (dbg_surv),  .dbg_commit (dbg_commit), .dbg_best (dbg_best)
 `else
     , .dbg_sweep (), .dbg_idx (), .dbg_pm (), .dbg_surv (), .dbg_commit (), .dbg_best ()

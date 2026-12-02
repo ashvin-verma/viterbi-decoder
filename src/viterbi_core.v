@@ -3,13 +3,12 @@
 module tt_um_viterbi_core #(
     parameter int K       = 5,
     parameter int D       = 24,
-    parameter int Wm      = 8,
+    parameter int Wm      = 6,     // modulo path metrics (see acs_core)
     parameter int RATE    = 2,
     parameter int G0_OCT  = 'o23,   // default (23,35) for K=5
     parameter int G1_OCT  = 'o35,
     parameter int G2_OCT  = 'o0,
-    // NORM=1: renormalize path metrics (subtract 2^(Wm-1) when every metric
-    // has its MSB set). Required for unbounded streaming; frames never hit it.
+    // Unused: modulo metrics never overflow. Kept so old instantiations build.
     parameter int NORM    = 0
 )(
     input  wire         clk,
@@ -42,7 +41,7 @@ module tt_um_viterbi_core #(
     localparam int TIME_W       = (D>1) ? $clog2(D) : 1;   // circular index width
     localparam int WARM_W       = TIME_W + 1;
 
-    typedef enum logic [2:0] { ST_IDLE, ST_INIT, ST_SWEEP, ST_COMMIT } fsm_e;
+    typedef enum logic [2:0] { ST_IDLE, ST_INIT, ST_SWEEP, ST_COMMIT, ST_WRITE } fsm_e;
     fsm_e state, state_n;
 
     // Latches / indices
@@ -70,10 +69,11 @@ module tt_um_viterbi_core #(
     logic [M-1:0]  idx_q;
     logic          pm_vld_q;
 
-    // pm_bank / survivor_mem control
-    logic                  pm_wr_en, surv_wr_en, swap_banks;
-    logic                  init_pending, init_frame_pulse;
-    logic                  prev_is_A;
+    // Path-metric / survivor storage control
+    logic                  pm_wr_en, pm_rd_shift, swap_banks;
+    logic                  first_sweep;     // metrics not yet initialized
+    logic                  surv_wr_strobe;  // latch-array write, the cycle after COMMIT
+    logic                  best_vld;
     logic [TIME_W-1:0]     surv_wr_ptr;
 
     // Traceback interface
@@ -95,7 +95,7 @@ module tt_um_viterbi_core #(
     assign accept_sym   = rx_sym_valid && rx_sym_ready;
     assign last_idx     = (sweep_idx == S-1);
     assign pm_wr_en     = pm_vld_q;   // ACS result is written one cycle later (see pm_q)
-    assign surv_wr_en   = (state == ST_COMMIT);
+    assign pm_rd_shift  = (state == ST_SWEEP) && sweep_idx[0];  // next predecessor pair
     assign swap_banks   = (state == ST_COMMIT);
 
     // FSM
@@ -110,7 +110,8 @@ module tt_um_viterbi_core #(
             ST_IDLE  : if (accept_sym)             state_n = ST_INIT;
             ST_INIT  :                              state_n = ST_SWEEP;   // 1-cycle init pulse
             ST_SWEEP : if (last_idx)               state_n = ST_COMMIT;
-            ST_COMMIT:                              state_n = ST_IDLE;    // return immediately; TB runs in parallel (rx_sym_ready gated by !tb_busy)
+            ST_COMMIT:                              state_n = ST_WRITE;
+            ST_WRITE :                              state_n = ST_IDLE;    // survivor row latched; TB runs in parallel (rx_sym_ready gated by !tb_busy)
             default  :                              state_n = ST_IDLE;
         endcase
     end
@@ -128,11 +129,16 @@ module tt_um_viterbi_core #(
         else if (state==ST_SWEEP && !last_idx) sweep_idx <= sweep_idx + 1'b1;
     end
 
-    // Survivor row accumulate
+    // Survivor row: shift register, decision j ends at bit j after S shifts.
+    // Stable from the last SWEEP edge until the next symbol's SWEEP, which
+    // brackets the latch-array write strobe by at least a cycle on each side.
+    always_ff @(posedge clk) begin
+        if (state==ST_SWEEP) surv_row <= {surv_sel, surv_row[S-1:1]};
+    end
+
     always_ff @(posedge clk or posedge rst) begin
-        if (rst) surv_row <= '0;
-        else if (accept_sym) surv_row <= '0;
-        else if (state==ST_SWEEP) surv_row[sweep_idx] <= surv_sel;
+        if (rst) surv_wr_strobe <= 1'b0;
+        else     surv_wr_strobe <= (state == ST_COMMIT);
     end
 
     // ACS output register: breaks the sweep critical path (bank read -> ACS ->
@@ -153,36 +159,32 @@ module tt_um_viterbi_core #(
 
     // Argmin over the registered metrics. *_f include the candidate in pm_q,
     // which matters in COMMIT, when the last state is still in flight.
-    wire                  take          = pm_vld_q && (pm_q <= best_metric);  // tie-break toward later state
+    // Modulo compare: pm_q <= best_metric  <=>  !(best_metric < pm_q)
+    wire [Wm-1:0]         best_diff     = best_metric - pm_q;
+    wire                  take          = pm_vld_q && (!best_vld || !best_diff[Wm-1]);  // tie-break toward later state
     wire [Wm-1:0]         best_metric_f = take ? pm_q  : best_metric;
     wire [$clog2(S)-1:0]  best_state_f  = take ? idx_q : best_state;
 
     always_ff @(posedge clk or posedge rst) begin
         if (rst) begin
-            best_metric <= {Wm{1'b1}};
+            best_metric <= '0;
             best_state  <= '0;
+            best_vld    <= 1'b0;
         end else if (accept_sym) begin
-            best_metric <= {Wm{1'b1}};
-            best_state  <= '0;
+            best_vld    <= 1'b0;
         end else if (take) begin
             best_metric <= pm_q;
             best_state  <= idx_q;
+            best_vld    <= 1'b1;
         end
     end
 
 
-    // One-time path-metric init pulse (seed state 0 with 0, others INF)
+    // Until the first sweep after reset has committed, the old bank holds
+    // garbage: read state 0 as 0 and every other state as INIT_OTHER instead.
     always_ff @(posedge clk or posedge rst) begin
-        if (rst) begin
-            init_pending     <= 1'b1;
-            init_frame_pulse <= 1'b0;
-        end else begin
-            init_frame_pulse <= 1'b0;
-            if (state==ST_IDLE && accept_sym && init_pending) begin
-                init_frame_pulse <= 1'b1;
-                init_pending     <= 1'b0;
-            end
-        end
+        if (rst)                    first_sweep <= 1'b1;
+        else if (state == ST_COMMIT) first_sweep <= 1'b0;
     end
 
     // p0/p1 from destination state (sweep_idx)
@@ -204,36 +206,35 @@ module tt_um_viterbi_core #(
         .rx_sym(rx_sym_q), .exp_sym0(exp0), .exp_sym1(exp1), .bm0(bm0), .bm1(bm1)
     );
 
-    // Optional renormalization: if the min metric of the bank we are reading
-    // has its MSB set, every entry does -> clearing MSB subtracts 2^(Wm-1).
-    logic norm_q;
-    always_ff @(posedge clk or posedge rst) begin
-        if (rst) norm_q <= 1'b0;
-        else if (state == ST_COMMIT) norm_q <= (NORM != 0) && best_metric_f[Wm-1];
-    end
-    wire [Wm-1:0] pm0_n = norm_q ? {1'b0, pm0[Wm-2:0]} : pm0;
-    wire [Wm-1:0] pm1_n = norm_q ? {1'b0, pm1[Wm-2:0]} : pm1;
+    // INIT_OTHER stands in for "infinity". It must exceed the largest metric
+    // the true path can reach before every state has a real path (2*M for
+    // hard-decision rate 1/2), and INIT_OTHER + 2*M must stay below 2^(Wm-1)
+    // for the modulo compares. Wm=6: 16 > 12 and 16 + 12 < 32.
+    localparam logic [Wm-1:0] INIT_OTHER = Wm'(1 << (Wm-2));
+    wire [Wm-1:0] pm0_n = first_sweep ? ((p0 == '0) ? '0 : INIT_OTHER) : pm0;
+    wire [Wm-1:0] pm1_n = first_sweep ? INIT_OTHER : pm1;
 
     // Add-Compare-Select (saturating adds inside)
     acs_core #(.Wm(Wm), .Wb(Wb)) u_acs (
         .pm0(pm0_n), .pm1(pm1_n), .bm0(bm0), .bm1(bm1), .pm_out(pm_out), .surv(surv_sel)
     );
 
-    // Path-metric double buffer
-    pm_bank #(.K(K), .Wm(Wm)) u_pmbank (
+    // Path metrics: two shift-register banks (see pm_shift for the ordering)
+    pm_shift #(.K(K), .Wm(Wm)) u_pm (
         .clk(clk), .rst(rst),
-        .init_frame(init_frame_pulse),
-        .rd_idx0(p0), .rd_idx1(p1),
-        .wr_en(pm_wr_en), .wr_idx(idx_q), .wr_pm(pm_q),
+        .rd_shift(pm_rd_shift),
+        .wr_en(pm_wr_en), .wr_pm(pm_q),
         .swap_banks(swap_banks),
-        .rd_pm0(pm0), .rd_pm1(pm1),
-        .prev_A(prev_is_A)
+        .rd_pm0(pm0), .rd_pm1(pm1)
     );
 
-    // Survivor circular buffer (write whole row at commit)
-    survivor_mem #(.K(K), .D(D)) u_surv (
+    // Survivors: latch array, one row per symbol. The row pointer advances when
+    // the next symbol is accepted, so during COMMIT and WRITE it still names the
+    // row being written (which is also where traceback starts).
+    survivor_latch #(.K(K), .D(D)) u_surv (
         .clk(clk), .rst(rst),
-        .wr_en(surv_wr_en), .surv_row(surv_row),
+        .advance(accept_sym),
+        .wr_strobe(surv_wr_strobe), .surv_row(surv_row),
         .wr_ptr(surv_wr_ptr),
         .rd_time(tb_time), .rd_state(tb_state), .surv_bit(tb_surv_bit)
     );
@@ -273,7 +274,7 @@ module tt_um_viterbi_core #(
                 if (tb_warmed_up || (warm_cnt == WARM_W'(D>0?D-1:0))) begin
                     tb_start       <= 1'b1;
                     tb_start_state <= s_end_mux;
-                    // survivor_mem presents the index of the row just written (before increment)
+                    // row being written now (latched during ST_WRITE, before TB reads it)
                     tb_start_time  <= surv_wr_ptr;
                 end
             end

@@ -1,5 +1,12 @@
+// Add-compare-select with modulo (wrapping) path metrics.
+//
+// Metrics are never normalized or saturated: they wrap mod 2^Wm and are
+// compared through the sign of their difference. That is exact as long as all
+// live metrics lie within 2^(Wm-1) of each other. For hard decisions the
+// spread is at most M*max_bm (every state is reachable from the best one in M
+// steps), e.g. 12 for K=7 rate 1/2, so Wm=6 has a 2x margin.
 module acs_core #(
-    parameter int Wm = 8,
+    parameter int Wm = 6,
     parameter int Wb = 2
 ) (
     input  logic [Wm-1:0] pm0,
@@ -10,22 +17,14 @@ module acs_core #(
     output logic          surv
 );
 
-function automatic [Wm-1:0] sat_add(input logic [Wm-1:0] a, input logic [Wb-1:0] b);
-    logic [Wm:0] sum;
-    begin
-        sum    = {1'b0, a} + {{(Wm-Wb+1){1'b0}}, b};
-        sat_add = sum[Wm] ? {Wm{1'b1}} : sum[Wm-1:0];
-    end
-endfunction
+logic [Wm-1:0] metric0, metric1, diff;
 
-logic [Wm-1:0] metric0;
-logic [Wm-1:0] metric1;
+assign metric0 = pm0 + Wm'(bm0);
+assign metric1 = pm1 + Wm'(bm1);
+assign diff    = metric1 - metric0;
 
-assign metric0 = sat_add(pm0, bm0);
-assign metric1 = sat_add(pm1, bm1);
-
-// Tie-break: p0 wins on ties (i.e., choose metric1 only if strictly smaller)
-assign surv    = (metric1 < metric0);  // 0=choose pm0/bm0, 1=choose pm1/bm1
+// metric1 < metric0 (strictly): p0 wins ties
+assign surv    = diff[Wm-1];
 assign pm_out  = surv ? metric1 : metric0;
 
 endmodule

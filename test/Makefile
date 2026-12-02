@@ -13,8 +13,8 @@ PROJECT_SOURCES = project.v \
 	ham2.v \
 	ham3.v \
 	acs_core.v \
-	pm_bank.v \
-	survivor_mem.v \
+	pm_shift.v \
+	survivor_latch.v \
 	traceback_v2.v \
 	sym_unpacker_4x.v \
 	sym_unpacker_2x3.v \
@@ -72,7 +72,7 @@ else ifeq ($(TB_K),5)
 COMPILE_ARGS += -DTB_K_VAL=5 -DTB_D_VAL=24 -DTB_G0_VAL=19 -DTB_G1_VAL=29
 SIM_BUILD = sim_build/rtl_k5
 else ifeq ($(TB_K),7)
-COMPILE_ARGS += -DTB_K_VAL=7 -DTB_D_VAL=42 -DTB_G0_VAL=121 -DTB_G1_VAL=91
+COMPILE_ARGS += -DTB_K_VAL=7 -DTB_D_VAL=32 -DTB_G0_VAL=121 -DTB_G1_VAL=91
 SIM_BUILD = sim_build/rtl_k7
 endif
 endif

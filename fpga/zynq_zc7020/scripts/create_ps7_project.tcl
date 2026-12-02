@@ -139,6 +139,8 @@ add_files -norecurse [list \
     "$rtl_src/expected_bits.v"       \
     "$rtl_src/pm_bank.v"             \
     "$rtl_src/survivor_mem.v"        \
+    "$rtl_src/pm_shift.v"          \
+    "$rtl_src/survivor_latch.v"        \
     "$rtl_src/traceback_v2.v"        \
     "$rtl_src/sym_unpacker_4x.v"     \
     "$rtl_src/bit_packer_8x.v"       \
@@ -155,7 +157,7 @@ add_files -norecurse [list \
 
 # Mark SystemVerilog files
 set sv_names [list project.v viterbi_core.v acs_core.v traceback_v2.v \
-                   branch_metric.v expected_bits.v pm_bank.v survivor_mem.v]
+                   branch_metric.v expected_bits.v pm_bank.v survivor_mem.v pm_shift.v survivor_latch.v]
 foreach f [get_files -of_objects [current_fileset]] {
     if {[file tail $f] in $sv_names} {
         set_property file_type SystemVerilog $f
