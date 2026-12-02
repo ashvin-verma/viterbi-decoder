@@ -14,7 +14,7 @@ from commpy.channelcoding import Trellis, conv_encode as commpy_conv_encode, vit
 # Design parameters — defaults for K=5 (23/35 octal)
 # Override via environment: TB_K=7 to test K=7 configuration
 # ===========================================================================
-K = int(os.environ.get("TB_K", "7"))
+K = int(os.environ.get("TB_K", "5"))
 M = K - 1
 _K_DEFAULTS = {
     3: {"D": 12, "G0": 0o7,   "G1": 0o5},
