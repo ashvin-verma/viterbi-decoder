@@ -1,8 +1,10 @@
 `default_nettype none
 
+// Hard-decision branch metrics: Hamming distance between the received symbol
+// and the two candidate expected symbols, for any rate 1/RATE.
 module branch_metric #(
-    parameter int Wb = 2,
-    parameter int RATE = 2
+    parameter int RATE = 2,
+    parameter int Wb = $clog2(RATE + 1)
 ) (
     input  wire [RATE-1:0] rx_sym,
     input  wire [RATE-1:0] exp_sym0,
@@ -11,39 +13,16 @@ module branch_metric #(
     output wire [Wb-1:0] bm1
 );
 
-    wire [1:0] bm0_raw;
-    wire [1:0] bm1_raw;
-
-    generate
-        if (RATE == 3) begin : gen_ham3
-            ham3 ham0 (
-                .a(rx_sym),
-                .b(exp_sym0),
-                .c(bm0_raw)
-            );
-
-            ham3 ham1 (
-                .a(rx_sym),
-                .b(exp_sym1),
-                .c(bm1_raw)
-            );
-        end else begin : gen_ham2
-            ham2 ham0 (
-                .a(rx_sym),
-                .b(exp_sym0),
-                .c(bm0_raw)
-            );
-
-            ham2 ham1 (
-                .a(rx_sym),
-                .b(exp_sym1),
-                .c(bm1_raw)
-            );
+    function automatic [Wb-1:0] popcount(input [RATE-1:0] x);
+        integer i;
+        begin
+            popcount = '0;
+            for (i = 0; i < RATE; i = i + 1) popcount = popcount + Wb'(x[i]);
         end
-    endgenerate
+    endfunction
 
-    assign bm0 = bm0_raw[Wb-1:0];
-    assign bm1 = bm1_raw[Wb-1:0];
+    assign bm0 = popcount(rx_sym ^ exp_sym0);
+    assign bm1 = popcount(rx_sym ^ exp_sym1);
 
 endmodule
 

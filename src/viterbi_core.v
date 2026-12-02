@@ -8,6 +8,9 @@ module tt_um_viterbi_core #(
     parameter int G0_OCT  = 'o23,   // default (23,35) for K=5
     parameter int G1_OCT  = 'o35,
     parameter int G2_OCT  = 'o0,
+    // Rate 1/RATE for any RATE <= 8: polynomial i at G_OCT_VEC[32*i +: 32].
+    // Used instead of G0/G1/G2_OCT when non-zero (see expected_bits).
+    parameter logic [8*32-1:0] G_OCT_VEC = '0,
     // Unused: modulo metrics never overflow. Kept so old instantiations build.
     parameter int NORM    = 0
 )(
@@ -37,7 +40,7 @@ module tt_um_viterbi_core #(
 
     localparam int M            = (K>1)?(K-1):1;
     localparam int S            = 1 << M;
-    localparam int Wb           = 2;                       // hard-decision BM width
+    localparam int Wb           = $clog2(RATE + 1);        // hard-decision BM width
     localparam int TIME_W       = (D>1) ? $clog2(D) : 1;   // circular index width
     localparam int WARM_W       = TIME_W + 1;
 
@@ -194,10 +197,10 @@ module tt_um_viterbi_core #(
     assign p1 = base_pred | MSB_MASK;      // input 1
 
     // Expected symbols for both candidates (input bit = sweep_idx[0])
-    expected_bits #(.K(K), .RATE(RATE), .G0_OCT(G0_OCT), .G1_OCT(G1_OCT), .G2_OCT(G2_OCT)) u_exp0 (
+    expected_bits #(.K(K), .RATE(RATE), .G0_OCT(G0_OCT), .G1_OCT(G1_OCT), .G2_OCT(G2_OCT), .G_OCT_VEC(G_OCT_VEC)) u_exp0 (
         .pred(base_pred), .b(sweep_idx[0]), .expected(exp0)
     );
-    expected_bits #(.K(K), .RATE(RATE), .G0_OCT(G0_OCT), .G1_OCT(G1_OCT), .G2_OCT(G2_OCT)) u_exp1 (
+    expected_bits #(.K(K), .RATE(RATE), .G0_OCT(G0_OCT), .G1_OCT(G1_OCT), .G2_OCT(G2_OCT), .G_OCT_VEC(G_OCT_VEC)) u_exp1 (
         .pred(p1      ), .b(sweep_idx[0]), .expected(exp1)
     );
 
@@ -207,10 +210,16 @@ module tt_um_viterbi_core #(
     );
 
     // INIT_OTHER stands in for "infinity". It must exceed the largest metric
-    // the true path can reach before every state has a real path (2*M for
-    // hard-decision rate 1/2), and INIT_OTHER + 2*M must stay below 2^(Wm-1)
-    // for the modulo compares. Wm=6: 16 > 12 and 16 + 12 < 32.
+    // the true path can reach before every state has a real path (RATE*M for
+    // hard decisions), and INIT_OTHER + RATE*M must stay below 2^(Wm-1) for
+    // the modulo compares. With INIT_OTHER = 2^(Wm-2) both reduce to
+    // 2^(Wm-2) > RATE*M. K=7 rate 1/2: Wm=6 (16 > 12); rate 1/3: Wm=7.
     localparam logic [Wm-1:0] INIT_OTHER = Wm'(1 << (Wm-2));
+    generate
+        if ((1 << (Wm-2)) <= RATE * M) begin : g_wm_too_small
+            initial $fatal(1, "viterbi_core: Wm=%0d too small for K=%0d RATE=%0d (need 2^(Wm-2) > RATE*(K-1))", Wm, K, RATE);
+        end
+    endgenerate
     wire [Wm-1:0] pm0_n = first_sweep ? ((p0 == '0) ? '0 : INIT_OTHER) : pm0;
     wire [Wm-1:0] pm1_n = first_sweep ? INIT_OTHER : pm1;
 

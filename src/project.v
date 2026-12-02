@@ -11,7 +11,10 @@ module tt_um_ashvin_viterbi #(
     parameter RATE = 2,
     parameter G0_OCT = 'o171,
     parameter G1_OCT = 'o133,
-    parameter G2_OCT = 'o0
+    parameter G2_OCT = 'o0,
+    // Rate 1/RATE beyond 1/3: polynomial i at G_OCT_VEC[32*i +: 32] (core only;
+    // the TT pinout and Mode 1 unpackers support RATE 2 and 3).
+    parameter [8*32-1:0] G_OCT_VEC = '0
 ) (
     input  wire [7:0] ui_in,    // Dedicated inputs
     output wire [7:0] uo_out,   // Dedicated outputs
@@ -52,9 +55,20 @@ module tt_um_ashvin_viterbi #(
   logic        dec_bit_i;
   logic        force_state0_i;
 
+  // Smallest modulo metric width with 2^(Wm-2) > RATE*(K-1) (see viterbi_core)
+  function automatic integer min_wm(input integer k, input integer rate);
+    integer w;
+    begin
+      min_wm = 3;
+      for (w = 3; w < 16; w = w + 1)
+        if ((1 << (w - 2)) <= rate * (k - 1)) min_wm = w + 1;
+    end
+  endfunction
+  localparam integer WM = min_wm(K, RATE);
+
 `ifdef VITERBI_DBG
-  wire [5:0] dbg_pm_core;
-  assign dbg_pm = {2'b00, dbg_pm_core};  // 6-bit modulo metrics
+  wire [WM-1:0] dbg_pm_core;
+  assign dbg_pm = 8'(dbg_pm_core);  // modulo metrics, zero-extended
 `endif
 
   // ---------------------------------------------------------------
@@ -63,7 +77,8 @@ module tt_um_ashvin_viterbi #(
   tt_um_viterbi_core #(
     .K(K),
     .D(D_TB),
-    .Wm(6),
+    .Wm(WM),
+    .G_OCT_VEC(G_OCT_VEC),
     .RATE(RATE),
     .G0_OCT(G0_OCT),
     .G1_OCT(G1_OCT),

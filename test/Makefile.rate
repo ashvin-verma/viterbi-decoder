@@ -1,0 +1,29 @@
+# Rate-1/n tests on tt_um_viterbi_core (RTL only):
+#   RATE_K=7 RATE_POLYS=117,127,155,171 RATE_D=32 make -f Makefile.rate
+SIM ?= icarus
+TOPLEVEL_LANG ?= verilog
+SRC_DIR = $(PWD)/../src
+
+RATE_K     ?= 7
+RATE_POLYS ?= 117,127,155,171
+RATE_D     ?= 32
+export RATE_K RATE_POLYS RATE_D
+
+# Packed polynomial vector (entry i at [32*i +: 32]), number of outputs, and
+# the smallest modulo metric width with 2^(Wm-2) > RATE*(K-1).
+RATE_N   := $(shell python3 -c "print(len('$(RATE_POLYS)'.split(',')))")
+RATE_VEC := $(shell python3 -c "p=[int(x,8) for x in '$(RATE_POLYS)'.split(',')]; print('256'+chr(92)+chr(39)+'h%x' % sum(v<<(32*i) for i,v in enumerate(p)))")
+RATE_WM  := $(shell python3 -c "print(next(w for w in range(3,16) if (1<<(w-2)) > $(RATE_N)*($(RATE_K)-1)))")
+
+SIM_BUILD = sim_build/rate_k$(RATE_K)_n$(RATE_N)
+VERILOG_SOURCES = $(addprefix $(SRC_DIR)/,viterbi_core.v branch_metric.v expected_bits.v \
+	acs_core.v pm_shift.v survivor_latch.v traceback_v2.v)
+COMPILE_ARGS += -g2012 \
+	-Ptt_um_viterbi_core.K=$(RATE_K) -Ptt_um_viterbi_core.D=$(RATE_D) \
+	-Ptt_um_viterbi_core.RATE=$(RATE_N) -Ptt_um_viterbi_core.Wm=$(RATE_WM) \
+	-Ptt_um_viterbi_core.G_OCT_VEC=$(RATE_VEC)
+
+TOPLEVEL = tt_um_viterbi_core
+COCOTB_TEST_MODULES = test_rate
+
+include $(shell cocotb-config --makefiles)/Makefile.sim

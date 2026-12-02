@@ -1,5 +1,5 @@
 //==============================================================================
-// expected_bits: Computes expected convolutional code symbols
+// expected_bits: Computes expected convolutional code symbols (rate 1/RATE)
 //==============================================================================
 // Given predecessor state and input bit, computes the RATE-bit symbol that
 // the convolutional encoder would output.
@@ -8,11 +8,12 @@
 // Generator polynomials use direct octal notation where tap i maps to bit i
 //   Example: G0_OCT='o23 means taps at bits 0,1,4 (octal 23 = binary 10011)
 //
-// For standard rate-1/2 K=5 code:
-//   G0_OCT = 'o23 (0x13 = 0b10011)
-//   G1_OCT = 'o35 (0x1D = 0b11101)
+// Polynomials: either the legacy G0_OCT/G1_OCT/G2_OCT (rate 1/2 and 1/3), or
+// G_OCT_VEC for any RATE up to 8: entry i at G_OCT_VEC[32*i +: 32]. The vector
+// is used whenever it is non-zero.
 //
-// For rate-1/3, also supply G2_OCT for the third generator polynomial.
+// Symbol bit order (legacy layout, extended): G0 -> bit 1, G1 -> bit 0,
+// Gi -> bit i for i >= 2.
 //==============================================================================
 
 module expected_bits #(
@@ -21,35 +22,26 @@ module expected_bits #(
     parameter RATE = 2,
     parameter G0_OCT = 'o23,
     parameter G1_OCT = 'o35,
-    parameter G2_OCT = 'o0
+    parameter G2_OCT = 'o0,
+    parameter [8*32-1:0] G_OCT_VEC = '0
 ) (
     input [M-1:0] pred, // previous state, m bits
     input b,
-    output reg [RATE-1:0] expected
+    output [RATE-1:0] expected
 );
 
-  // Convention (matches C golden): bit 0 = newest input, higher bits = older state
-  // Generator polynomials use direct octal notation where tap i maps to bit i
-  localparam [K-1:0] G0_MASK = G0_OCT;
-  localparam [K-1:0] G1_MASK = G1_OCT;
-  localparam [K-1:0] G2_MASK = G2_OCT;
-  reg [K-1:0] reg_vec;
+  // Register: reg[0]=b (newest input at LSB), reg[K-1:1]=pred (state bits)
+  // This matches the C golden: reg = (b & 1) | (pred << 1)
+  wire [K-1:0] reg_vec = {pred, b};
 
-  always @ (*) begin
-    // Register: reg[0]=b (newest input at LSB), reg[K-1:1]=pred (state bits)
-    // This matches the C golden: reg = (b & 1) | (pred << 1)
-    reg_vec = {pred, b};
-    // c0 = parity(reg & G0), c1 = parity(reg & G1)
-    expected[1] = ^(reg_vec & G0_MASK);  // c0 = parity(reg & G0)
-    expected[0] = ^(reg_vec & G1_MASK);  // c1 = parity(reg & G1)
-  end
-
-  // Third generator output for RATE==3
+  genvar i;
   generate
-    if (RATE == 3) begin : gen_g2
-      always @ (*) begin
-        expected[2] = ^(reg_vec & G2_MASK);  // c2 = parity(reg & G2)
-      end
+    for (i = 0; i < RATE; i = i + 1) begin : gen_out
+      localparam [31:0] G = (G_OCT_VEC != 0) ? G_OCT_VEC[32*i +: 32]
+                          : (i == 0) ? G0_OCT : (i == 1) ? G1_OCT : (i == 2) ? G2_OCT : 0;
+      localparam integer BIT = (i == 0) ? 1 : (i == 1) ? 0 : i;
+      localparam [K-1:0] MASK = G[K-1:0];
+      assign expected[BIT] = ^(reg_vec & MASK);
     end
   endgenerate
 
