@@ -76,16 +76,21 @@ class BitPacker(tag: String) extends Module {
   *  ui_in[7] mode: 0 = raw symbols, 1 = byte batch
   *  Mode 0: ui_in[0] valid, ui_in[RATE:1] symbol, uo_out = {0, ready, bit, bit_valid}
   *  Mode 1: uio_in byte, ui_in[0] byte_valid, ui_in[4] read_ack,
+  *          ui_in[5] read_en (readEnable = true: uio drives only while it is high),
   *          uo_out = {0, done, busy, ready, byte_out_valid, byte_in_ready}, uio_out byte
   *  ui_in[3] force_state0 in both modes.
   *
   * The port names match project.v; the module name carries the config tag
   * unless `moduleName` is given (the dispatch shim in Emit picks variants).
   */
-class TinyTapeoutTop(p: ViterbiParams, moduleName: Option[String] = None) extends RawModule {
+class TinyTapeoutTop(p: ViterbiParams, moduleName: Option[String] = None, readEnable: Boolean = true)
+    extends RawModule {
   require(p.branchMetric == HardHamming, "the TT pinout carries hard-decision symbols only")
   require(p.rate <= 6, s"rate 1/${p.rate}: Mode 0 symbols on ui_in[n:1] must stay below the mode pin ui_in[7]")
-  override def desiredName = moduleName.getOrElse(s"tt_um_ashvin_viterbi_${p.name}")
+  // readEnable = false is the pin behaviour before the Mode 1 silicon fix
+  // (uio always driven in Mode 1), used by the legacy variants.
+  override def desiredName =
+    moduleName.getOrElse(s"tt_um_ashvin_viterbi_${p.name}" + (if (readEnable) "" else "_noren"))
 
   val ui_in   = IO(Input(UInt(8.W)))
   val uo_out  = IO(Output(UInt(8.W)))
@@ -126,5 +131,7 @@ class TinyTapeoutTop(p: ViterbiParams, moduleName: Option[String] = None) extend
     Mux(mode, pck.io.out.valid, core.io.out.bits),
     Mux(mode, unp.io.in.ready, core.io.out.valid))
   uio_out := Mux(mode, pck.io.out.bits, 0.U)
-  uio_oe  := Mux(mode, "hff".U(8.W), 0.U)
+  // Mode 1 silicon fix: drive uio only while ui_in[5] (read_en) is high.
+  val drive = if (readEnable) mode && ui_in(5) else mode
+  uio_oe  := Mux(drive, "hff".U(8.W), 0.U)
 }

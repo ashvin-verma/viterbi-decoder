@@ -7,7 +7,8 @@ import circt.stage.ChiselStage
 /** Emits SystemVerilog.
   *
   *   sbt "runMain viterbi.EmitTT [outDir]"    TT tops for ViterbiParams.ttVariants plus
-  *                                            the tt_um_ashvin_viterbi dispatch shim
+  *                                            the tt_um_ashvin_viterbi dispatch shim, and
+  *                                            the legacy-architecture tops in outDir/legacy
   *   sbt "runMain viterbi.EmitCore [outDir]"  the default ViterbiCore alone
   *
   * The shim has the Verilog parameters of project.v (K, D_TB, RATE, G0_OCT,
@@ -23,8 +24,13 @@ object Emit {
     "--lowering-options=disallowLocalVariables,disallowPackedArrays,locationInfoStyle=none"
   )
 
-  def emit(gen: => chisel3.RawModule): String =
-    ChiselStage.emitSystemVerilog(gen, firtoolOpts = firtoolOpts)
+  /** One self-contained SystemVerilog file. Inline BlackBox bodies (the
+    * latch array) are kept; firtool's trailing black-box file list is not. */
+  def emit(gen: => chisel3.RawModule): String = {
+    val sv = ChiselStage.emitSystemVerilog(gen, firtoolOpts = firtoolOpts)
+    val list = sv.indexOf("""// ----- 8< ----- FILE "firrtl_black_box_resource_files.f"""")
+    if (list < 0) sv else sv.substring(0, list).stripTrailing() + "\n"
+  }
 
   def write(path: Path, text: String): Unit = {
     Files.createDirectories(path.getParent)
@@ -96,6 +102,11 @@ object EmitTT extends App {
   for (v <- variants)
     Emit.write(out.resolve(s"tt_um_ashvin_viterbi_${v.name}.sv"), Emit.emit(new TinyTapeoutTop(v)))
   Emit.write(out.resolve("tt_um_ashvin_viterbi.sv"), Emit.ttShim(variants))
+  // Legacy architecture and pinout, for the lockstep comparison with the old
+  // RTL; not behind the shim.
+  for (v <- ViterbiParams.legacyTtVariants)
+    Emit.write(out.resolve("legacy").resolve(s"tt_um_ashvin_viterbi_${v.name}_noren.sv"),
+      Emit.emit(new TinyTapeoutTop(v, readEnable = false)))
 }
 
 object EmitCore extends App {
