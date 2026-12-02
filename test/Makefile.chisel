@@ -1,0 +1,41 @@
+# Runs the cocotb suite (test.py, unchanged) against the Chisel-generated
+# TT top instead of src/*.v.
+#
+#   (cd ../chisel && sbt "runMain viterbi.EmitTT")   # writes chisel/generated/tt
+#   make -f Makefile.chisel SIM=icarus               # K=7 D=32 (default)
+#   TB_K=5 make -f Makefile.chisel SIM=icarus
+#
+# TB_K selects the same tb.v parameter overrides as Makefile; the generated
+# tt_um_ashvin_viterbi shim picks the matching pre-elaborated variant
+# (ViterbiParams.ttVariants) and stops the simulation if none matches.
+
+SIM ?= icarus
+TOPLEVEL_LANG ?= verilog
+GEN_DIR ?= $(PWD)/../chisel/generated/tt
+
+VERILOG_SOURCES += $(wildcard $(GEN_DIR)/*.sv)
+COMPILE_ARGS    += -g2012
+SIM_BUILD        = sim_build/chisel
+
+ifdef TB_K
+ifeq ($(TB_K),3)
+COMPILE_ARGS += -DTB_K_VAL=3 -DTB_D_VAL=12 -DTB_G0_VAL=7 -DTB_G1_VAL=5
+SIM_BUILD = sim_build/chisel_k3
+else ifeq ($(TB_K),5)
+COMPILE_ARGS += -DTB_K_VAL=5 -DTB_D_VAL=24 -DTB_G0_VAL=19 -DTB_G1_VAL=29
+SIM_BUILD = sim_build/chisel_k5
+else ifeq ($(TB_K),7)
+COMPILE_ARGS += -DTB_K_VAL=7 -DTB_D_VAL=42 -DTB_G0_VAL=121 -DTB_G1_VAL=91
+SIM_BUILD = sim_build/chisel_k7
+endif
+endif
+
+ifeq ($(VERILOG_SOURCES),)
+$(error no generated Verilog in $(GEN_DIR); run sbt "runMain viterbi.EmitTT" in chisel/ first)
+endif
+
+VERILOG_SOURCES += $(PWD)/tb.v
+TOPLEVEL = tb
+COCOTB_TEST_MODULES = test
+
+include $(shell cocotb-config --makefiles)/Makefile.sim
