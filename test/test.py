@@ -1387,3 +1387,70 @@ async def test_burst_error_resilience(dut):
             f"Burst {burst_len}: {tail_errors} tail errors (decoder didn't recover)"
 
     dut._log.info(f"Burst error resilience PASSED ({len(burst_lengths)} burst lengths, K={K})")
+
+
+
+# ===========================================================================
+# Heavy-noise comparison against an off-the-shelf decoder (scikit-commpy)
+# ===========================================================================
+async def _run_symbols(dut, symbols):
+    """Send pre-encoded (possibly noisy) symbols plus D-1 flush symbols and
+    collect decoded bits (same timing as _run_frame)."""
+    decoded = []
+    stop = asyncio.Event()
+    cocotb.start_soon(_collect_decoded(dut, decoded, stop))
+    for sym in list(symbols) + [0] * (D - 1):
+        await _send_symbol(dut, sym)
+    await ClockCycles(dut.clk, (D + 50) * (10 if GL_TEST else 1))
+    stop.set()
+    await ClockCycles(dut.clk, 2)
+    return decoded
+
+
+@cocotb.test()
+async def test_commpy_heavy_noise(dut):
+    """Encode with commpy, flip each channel bit with p=7%, decode the same
+    received stream with commpy's Viterbi and with the DUT.
+
+    At this noise level both decoders make real errors, so this is a test of
+    decision quality, not just "decodes clean". Tie-breaks differ between
+    implementations, so they are not compared bit for bit: the DUT must make
+    no more errors than commpy (plus a small allowance) and agree with it on
+    nearly every bit.
+    """
+    clock = Clock(dut.clk, 10, unit="ns")
+    cocotb.start_soon(clock.start())
+
+    p = 0.07
+    N = 200
+    frames = 4
+    dut_err = cp_err = disagree = 0
+    for frame in range(frames):
+        await _reset(dut)
+        rng = random.Random(9200 + frame)
+        info_bits = [rng.randint(0, 1) for _ in range(N)]
+        coded = commpy_conv_encode(np.array(info_bits), _trellis, termination='term')
+        noisy = [int(b) ^ (1 if rng.random() < p else 0) for b in coded]
+        n_flips = sum(int(a) != b for a, b in zip(coded, noisy))
+        symbols = [(noisy[i] << 1) | noisy[i + 1] for i in range(0, len(noisy), 2)]
+
+        cp = commpy_viterbi_decode(np.array(noisy, dtype=float), _trellis,
+                                   tb_depth=D, decoding_type='hard')
+        decoded = await _run_symbols(dut, symbols)
+        assert len(decoded) >= N, f"Frame {frame}: {len(decoded)}/{N} decoded bits"
+
+        e_dut = sum(decoded[i] != info_bits[i] for i in range(N))
+        e_cp = sum(int(cp[i]) != info_bits[i] for i in range(N))
+        d = sum(decoded[i] != int(cp[i]) for i in range(N))
+        dut_err += e_dut
+        cp_err += e_cp
+        disagree += d
+        dut._log.info(f"Frame {frame}: {n_flips} channel bit flips, decoded errors "
+                      f"DUT {e_dut}/{N}, commpy {e_cp}/{N}, disagree {d}/{N}")
+
+    total = frames * N
+    dut._log.info(f"Heavy noise p={p:.0%}: DUT {dut_err}/{total}, commpy {cp_err}/{total}, "
+                  f"disagree {disagree}/{total}")
+    assert cp_err > 0, "noise too light: commpy made no errors, test proves nothing"
+    assert dut_err <= cp_err * 1.25 + 4, f"DUT worse than commpy: {dut_err} vs {cp_err}"
+    assert disagree <= max(8, total // 20), f"DUT and commpy disagree on {disagree}/{total} bits"
