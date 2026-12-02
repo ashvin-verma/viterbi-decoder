@@ -96,6 +96,38 @@ class ViterbiCoreSpec extends AnyFlatSpec {
   it should "match the model on noisy 3-bit soft symbols (K=5, Wm=10)" in
     check(ViterbiParams.k5.copy(branchMetric = SoftDecision(3), metricWidth = 10), 300, 0.3, 10, soft = Some(3))
 
+  "ViterbiStream" should "deliver every decoded bit through small FIFOs with a slow reader" in {
+    val sp   = ViterbiStreamParams(core = ViterbiParams.k5, symbolDepth = 4, bitDepth = 3)
+    val p    = sp.core
+    val rnd  = new Random(11)
+    val info = Seq.fill(200)(rnd.nextInt(2))
+    val syms = ReferenceModel.encode(p, info).map(s => if (rnd.nextDouble() < 0.05) s ^ 1 else s) ++
+      Seq.fill(p.tracebackDepth - 1)(0)
+    val model = ReferenceModel.decode(p, syms)
+    var got   = Vector.empty[Int]
+    simulate(new ViterbiStream(sp)) { dut =>
+      dut.reset.poke(true.B); dut.clock.step(2); dut.reset.poke(false.B)
+      dut.io.forceState0.poke(false.B)
+      dut.io.softReset.poke(false.B)
+      var i = 0
+      var cycles = 0
+      while ((i < syms.size || got.size < model.size) && cycles < 200000) {
+        dut.io.sym.valid.poke((i < syms.size).B)
+        dut.io.sym.bits.poke((if (i < syms.size) syms(i) else 0).U)
+        // Reader drains only now and then, so the bit FIFO fills up.
+        val pop = rnd.nextInt(200) == 0
+        dut.io.bit.ready.poke(pop.B)
+        if (i < syms.size && dut.io.sym.ready.peek().litToBoolean) i += 1
+        if (pop && dut.io.bit.valid.peek().litToBoolean)
+          got :+= (if (dut.io.bit.bits.peek().litToBoolean) 1 else 0)
+        dut.clock.step()
+        cycles += 1
+      }
+      assert(dut.io.status.idle.peek().litToBoolean || got.size == model.size)
+    }
+    assert(got == model)
+  }
+
   "Planned variants" should "fail elaboration with a pointer to their TODO" in {
     for (p <- Seq(ViterbiParams.k5.copy(pathMetrics = ShiftRegisterPmBank),
                   ViterbiParams.k5.copy(survivors = LatchArraySurvivors))) {
