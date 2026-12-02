@@ -11,14 +11,17 @@ import chisel3.util.log2Ceil
   *
   * Encoder convention (shared with the RTL, the cocotb tests and the FPGA
   * demo): reg = {state, bit_in}, state(0) is the newest bit,
-  * c_i = parity(reg & G_i), and the symbol is (c0 << 1) | c1 (see
-  * [[ViterbiParams.symbolBitOf]] for rate 3).
+  * c_i = parity(reg & G_i), and the symbol is (c0 << 1) | c1 for rate 1/2.
+  * For rate 1/n the symbol is n bits wide: G0 -> bit 1, G1 -> bit 0, and
+  * Gi -> bit i for i >= 2 (the legacy rate-1/2 and 1/3 layout extended;
+  * see [[ViterbiParams.symbolBitOf]]).
   *
   * @param k               constraint length (S = 2^(k-1) states)
   * @param tracebackDepth  D: survivor rows kept and traceback steps per decoded bit
-  * @param generatorsOctal one generator polynomial per coded bit, octal digits,
-  *                        tap i of the polynomial multiplies reg(i)
-  * @param metricWidth     Wm, path metric width
+  * @param generatorsOctal one generator polynomial per coded bit (rate 1/n, 2 <= n <= 8),
+  *                        octal digits, tap i of the polynomial multiplies reg(i)
+  * @param metricWidth     Wm, path metric width; must be at least
+  *                        [[ViterbiParams.minMetricWidth]] (rule in [[AcsArithmetic]])
   * @param normalize       subtract 2^(Wm-1) from every metric once all have their MSB set
   * @param acs             ACS arithmetic (saturating today, modulo planned)
   * @param branchMetric    branch metric unit; also fixes the received symbol width
@@ -47,9 +50,14 @@ case class ViterbiParams(
 
   require(k >= 2, "K must be at least 2")
   require(tracebackDepth >= 2, "traceback depth D must be at least 2")
-  require(rate >= 2, "rate 1/n needs n >= 2 generator polynomials")
+  require(rate >= 2 && rate <= ViterbiParams.maxRate,
+    s"rate 1/n needs 2 <= n <= ${ViterbiParams.maxRate} generator polynomials, got ${rate}")
   require(generators.forall(g => g > 0 && g < (1 << k)), s"each generator must fit in K=$k bits")
-  require(metricWidth >= 2)
+  require(metricWidth >= minMetricWidth,
+    s"metricWidth=$metricWidth is too small for K=$k, rate 1/$rate, ${branchMetric} " +
+      s"(largest branch metric ${maxBranchMetric}) with ${acs}" +
+      (if (acs.supportsNormalization) s", normalize=$normalize" else "") +
+      s": need at least $minMetricWidth (${acs.metricWidthRule})")
 
   // Hooks that exist but have only the current architecture behind them.
   // TODO(acsUnits): P > 1 ACS units sweep S/P destination states per cycle;
@@ -71,9 +79,14 @@ case class ViterbiParams(
   def warmWidth:     Int      = timeWidth + 1
   def symbolWidth:   Int      = branchMetric.symbolWidth(this)
   def bmWidth:       Int      = branchMetric.metricWidth(this)
+  /** Largest value one branch metric can take (n for hard decision). */
+  def maxBranchMetric: Int    = branchMetric.maxMetric(this)
+  /** Smallest metricWidth the chosen arithmetic accepts for this code. */
+  def minMetricWidth:  Int    = acs.minMetricWidth(this)
 
-  /** Which bit of the symbol carries generator g. expected_bits.v puts G0 in
-    * bit 1 and G1 in bit 0 (sym = (c0<<1)|c1); G2 and beyond keep their index.
+  /** Which bit of the symbol carries generator g, for any rate 1/n:
+    * G0 -> bit 1, G1 -> bit 0 (sym = (c0<<1)|c1 as in expected_bits.v),
+    * Gi -> bit i for i >= 2. Rate 1/2 and 1/3 are unchanged from the Verilog.
     */
   def symbolBitOf(g: Int): Int = g match {
     case 0 => 1
@@ -97,6 +110,8 @@ case class ViterbiParams(
 }
 
 object ViterbiParams {
+  val maxRate = 8
+
   /** The configurations test/Makefile selects with TB_K (plus the plain default). */
   val k3:        ViterbiParams = ViterbiParams(k = 3, tracebackDepth = 12, generatorsOctal = Seq("7", "5"))
   val k5:        ViterbiParams = ViterbiParams(k = 5, tracebackDepth = 24, generatorsOctal = Seq("23", "35"))

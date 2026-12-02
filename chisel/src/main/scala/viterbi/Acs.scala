@@ -18,10 +18,27 @@ trait AcsArithmetic {
   /** Whether the core's argmin (seeded with infinity, `<=` toward later
     * states) is valid for this arithmetic. */
   def supportsArgmin: Boolean = true
+  /** Whether metric width `w` is safe for this code (see each implementation). */
+  def metricWidthOk(p: ViterbiParams, w: Int): Boolean
+  /** The rule behind [[metricWidthOk]], for error messages. */
+  def metricWidthRule: String
+  /** Smallest safe metric width; ViterbiParams requires metricWidth >= this. */
+  def minMetricWidth(p: ViterbiParams): Int =
+    Iterator.from(math.max(2, p.bmWidth)).find(metricWidthOk(p, _)).get
   def suffix: String = ""
 }
 
-/** acs_core.v: unsigned add that saturates at 2^Wm-1, plain unsigned compare. */
+/** acs_core.v: unsigned add that saturates at 2^Wm-1, plain unsigned compare.
+  *
+  * Width rule, with B the largest branch metric (n for hard decision) and
+  * M = K-1: live metrics span at most M*B, and one ACS adds at most B.
+  *  - normalize = true: renormalization only fires once the best metric
+  *    reaches 2^(Wm-1), so the largest metric is at most
+  *    2^(Wm-1) - 1 + M*B + B, which must not saturate: (M+1)*B <= 2^(Wm-1).
+  *  - normalize = false: metrics grow until they saturate, so this is for
+  *    bounded frames only; the width must at least hold one full spread plus
+  *    an add: (M+1)*B < 2^Wm.
+  */
 case object SaturatingAcs extends AcsArithmetic {
   def add(p: ViterbiParams, pm: UInt, bm: UInt): UInt = {
     val w   = p.metricWidth
@@ -31,14 +48,25 @@ case object SaturatingAcs extends AcsArithmetic {
   def better(p: ViterbiParams, a: UInt, b: UInt): Bool = a < b
   def infinity(p: ViterbiParams): UInt = ((BigInt(1) << p.metricWidth) - 1).U(p.metricWidth.W)
   def supportsNormalization = true
+  def metricWidthOk(p: ViterbiParams, w: Int): Boolean = {
+    val need = BigInt(p.m + 1) * p.maxBranchMetric
+    if (p.normalize) need <= (BigInt(1) << (w - 1)) else need < (BigInt(1) << w)
+  }
+  def metricWidthRule =
+    "saturating: K*Bmax <= 2^(Wm-1) with normalize, K*Bmax < 2^Wm without"
 }
 
 /** Planned: two's-complement (modulo) metrics, e.g. ViterbiParams(metricWidth = 6, acs = ModuloAcs).
   *
   * Metrics wrap freely; a is better than b when (a - b) mod 2^W is
   * negative, which is exact while the spread of live metrics stays below
-  * 2^(W-1) (spread <= (K-1) * max branch metric for a rate-1/n code, so 6
-  * bits cover K=7 hard decision). No renormalization is needed.
+  * 2^(W-1). No renormalization is needed.
+  *
+  * Width rule (shared with the Verilog): the unseeded states start at the
+  * offset 2^(Wm-2), which must exceed the largest true-path spread M*B
+  * (M = K-1, B = largest branch metric, n for hard decision), and
+  * offset + M*B must stay below 2^(Wm-1); both hold iff 2^(Wm-2) > M*B.
+  * 6 bits cover K=7 rate 1/2 hard decision (16 > 12).
   *
   * add/better are written out, but the core still assumes an ordered
   * argmin seeded with `infinity` and a large initial value for the unseeded
@@ -53,6 +81,9 @@ case object ModuloAcs extends AcsArithmetic {
   def infinity(p: ViterbiParams): UInt = (1 << (p.metricWidth - 2)).U(p.metricWidth.W)
   def supportsNormalization = false
   override def supportsArgmin = false
+  def metricWidthOk(p: ViterbiParams, w: Int): Boolean =
+    w >= 3 && (BigInt(1) << (w - 2)) > BigInt(p.m) * p.maxBranchMetric
+  def metricWidthRule = "modulo: 2^(Wm-2) > (K-1)*Bmax"
   override def suffix: String = "_mod"
 }
 
