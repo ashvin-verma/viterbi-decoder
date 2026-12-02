@@ -37,21 +37,21 @@ project:
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
 pinout:
   # Inputs
-  ui[0]: "M0:rx_sym_valid / M1:byte_valid"
-  ui[1]: "M0:rx_sym[0]"
-  ui[2]: "M0:rx_sym[1]"
+  ui[0]: "M0:rx_sym_valid / M1:byte_valid / TX:byte_valid"
+  ui[1]: "M0:rx_sym[0] / TX:first byte of frame"
+  ui[2]: "M0:rx_sym[1] / TX:randomizer on"
   ui[3]: "force_state0 (decoder) / RS(255,223) enable (TX)"
-  ui[4]: "M1:read_ack"
-  ui[5]: "(unused)"
-  ui[6]: "(unused)"
+  ui[4]: "M1:read_ack / TX:sym_ready"
+  ui[5]: "M1:read_en (uio drives output byte) / TX: conv bypass"
+  ui[6]: "TX: CCSDS transmitter on (decoder idle)"
   ui[7]: "mode_sel (0=raw, 1=byte batch)"
 
   # Outputs
-  uo[0]: "M0:dec_bit_valid / M1:byte_in_ready"
-  uo[1]: "M0:dec_bit / M1:byte_out_valid"
-  uo[2]: "rx_sym_ready (both modes)"
-  uo[3]: "M1:busy"
-  uo[4]: "M1:done"
+  uo[0]: "M0:dec_bit_valid / M1,TX:byte_in_ready"
+  uo[1]: "M0:dec_bit / M1:byte_out_valid / TX:sym_valid"
+  uo[2]: "rx_sym_ready / TX:C2 (G2)"
+  uo[3]: "M1:busy / TX:C1 (G1), or the single symbol"
+  uo[4]: "M1:done / TX:first symbol of ASM"
   uo[5]: "TX: single symbol (punctured)"
   uo[6]: ""
   uo[7]: ""

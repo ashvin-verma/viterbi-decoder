@@ -163,6 +163,7 @@ module tt_um_ashvin_viterbi #(
   //   ui_in[0]     = byte_valid
   //   ui_in[3]     = force_state0 (tail termination)
   //   ui_in[4]     = read_ack
+  //   ui_in[5]     = read_en: drive the output byte onto uio (see below)
   // ---------------------------------------------------------------
   assign unp_in_valid = (mode && !tx) ? ui_in[0] : 1'b0;
   assign unp_in_byte  = mode ? uio_in[7:0] : 8'b0;
@@ -248,9 +249,15 @@ module tt_um_ashvin_viterbi #(
   // Bidirectional I/O
   // ---------------------------------------------------------------
   // Mode 0: uio unused (all inputs)
-  // Mode 1: uio_out = packer output byte (all outputs)
+  // Mode 1: uio is half-duplex. It carries input bytes (all inputs) until the
+  // host raises read_en (ui_in[5]); then the chip drives the packed output
+  // byte. On silicon the pads can't do both at once: with uio_oe stuck high
+  // the input bytes would never reach uio_in. Hosts that see uio_out directly
+  // (the FPGA bridge) can ignore read_en. In TX mode uio stays an input
+  // (data bytes; the rate code while TX is off needs read_en low).
+  wire   read_en = mode && !tx && ui_in[5];
   assign uio_out = (mode && !tx) ? pck_out_byte : 8'h00;
-  assign uio_oe  = (mode && !tx) ? 8'hFF       : 8'h00;
+  assign uio_oe  = read_en       ? 8'hFF        : 8'h00;
 
   // ---------------------------------------------------------------
   // Unused signals
