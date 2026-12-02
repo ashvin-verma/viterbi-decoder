@@ -21,7 +21,8 @@ import viterbi.{ViterbiParams, ViterbiStream, ViterbiStreamParams}
   *                  [2] idle (no symbol queued or in the core)
   *  0x04 CTRL    rw [0] force_state0 (trace back from state 0: tail-terminated frames)
   *               w  [1] write 1: soft reset (clears FIFOs, re-seeds path metrics)
-  *  0x08 SYM     w  push one received symbol (low RATE bits, or RATE*q bits soft);
+  *  0x08 SYM     w  push one received symbol (low n bits for rate 1/n, laid out as
+  *                  in ViterbiParams.symbolBitOf; n*q bits soft, at most 32);
   *                  the write stalls while the symbol FIFO is full
   *  0x0C BIT     r  pop one decoded bit (bit 0); the read stalls while the FIFO
   *                  is empty, so poll STATUS[1] first
@@ -35,7 +36,10 @@ case class ViterbiMMIOParams(
   address:     BigInt        = 0x5000,
   core:        ViterbiParams = ViterbiParams(),
   symbolDepth: Int           = 64,
-  bitDepth:    Int           = 64)
+  bitDepth:    Int           = 64) {
+  require(core.symbolWidth <= 32,
+    s"SYM is a 32-bit register: rate 1/${core.rate} with ${core.branchMetric} needs ${core.symbolWidth} bits")
+}
 
 case object ViterbiKey extends Field[Option[ViterbiMMIOParams]](None)
 

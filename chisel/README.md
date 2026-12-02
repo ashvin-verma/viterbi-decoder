@@ -35,8 +35,8 @@ chisel/
 ViterbiParams(
   k               = 7,                  // constraint length, S = 2^(k-1)
   tracebackDepth  = 32,                 // D
-  generatorsOctal = Seq("171", "133"),  // one per coded bit; 3 entries = rate 1/3
-  metricWidth     = 8,                  // Wm
+  generatorsOctal = Seq("171", "133"),  // one per coded bit: n entries = rate 1/n, 2 <= n <= 8
+  metricWidth     = 8,                  // Wm, checked against the minimum below
   normalize       = true,               // NORM: clear all MSBs once every metric has it set
   acs             = SaturatingAcs,      // AcsArithmetic
   branchMetric    = HardHamming,        // BranchMetricImpl (also fixes the symbol width)
@@ -49,7 +49,30 @@ ViterbiParams(
 ```
 
 Encoder convention as everywhere in this repo: `reg = {state, bit_in}`,
-`state[0]` newest, `sym = (c0 << 1) | c1` (G2 in bit 2 for rate 1/3).
+`state[0]` newest, `c_i = parity(reg & G_i)`, `sym = (c0 << 1) | c1`.
+
+### Rate 1/n
+
+A symbol is n bits wide. Symbol bit layout for any n: **G0 -> bit 1,
+G1 -> bit 0, Gi -> bit i for i >= 2.** That is the existing rate-1/2 and 1/3
+layout (`expected_bits.v`) extended, so the Verilog emitted for the existing
+configurations is byte-for-byte unchanged. The hard branch metric is the
+popcount of `rx ^ expected` over the n bits, `log2Ceil(n+1)` bits wide; the
+soft one sums n q-bit distances (`n * (2^q - 1)` at most).
+
+### Metric width
+
+`ViterbiParams` refuses a `metricWidth` below `minMetricWidth`, with
+B = largest branch metric (n hard, `n * (2^q - 1)` soft) and M = K-1:
+
+| Arithmetic | Rule | Why |
+|---|---|---|
+| `SaturatingAcs`, `normalize = true` | `K * B <= 2^(Wm-1)` | live metrics span at most M*B and an ACS adds at most B; renormalization fires only once the best metric reaches 2^(Wm-1), so the largest metric, at most 2^(Wm-1) - 1 + (M+1)*B, must not saturate |
+| `SaturatingAcs`, `normalize = false` | `K * B < 2^Wm` | bounded frames only: metrics grow until they saturate |
+| `ModuloAcs` (planned) | `2^(Wm-2) > M * B` | the unseeded states start at 2^(Wm-2), which must exceed the spread M*B, and 2^(Wm-2) + M*B must stay below 2^(Wm-1) |
+
+Examples: K=7 rate 1/2 needs Wm >= 5 (saturating) or 6 (modulo); K=7 rate
+1/4 needs 6 or 7.
 
 ### Extension points
 
@@ -60,6 +83,13 @@ Encoder convention as everywhere in this repo: `reg = {state, bit_in}`,
 | `PathMetricStoreImpl` (`PathMetricStoreIO`) | `FlopDoubleBank` (pm_bank.v) | `ShiftRegisterPmBank`: shift-register banks exploiting the fixed sweep order |
 | `SurvivorStoreImpl` (`SurvivorStoreIO`) | `FlopCircularBuffer` (survivor_mem.v) | `LatchArraySurvivors`: latch rows behind a per-PDK BlackBox |
 | `acsUnits`, `radix` | 1, 2 | the store interfaces already carry `acsUnits` lanes; radix-4 notes in `ViterbiParams` |
+
+The TT top (`TinyTapeoutTop`) is verified for rate 1/2 only; rate 1/3
+matches `project.v` with `sym_unpacker_2x3`. For 4 <= n <= 6 it elaborates
+but is untested: Mode 0 reads the symbol from `ui_in[n:1]` (overlapping
+force_state0 and read_ack, as rate 1/3 already does) and Mode 1 unpacks
+floor(8/n) symbols per byte (2 for n=4, 1 for n=5 and 6). n = 7 and 8 are
+rejected for the TT top. The core and the MMIO peripheral take any n <= 8.
 
 `SoftDecision(q)` is implemented in the core and checked against the
 reference model in ChiselSim (noiseless and noisy 3-bit symbols), but neither
@@ -91,7 +121,8 @@ so generated files and simulator output can live outside the source tree.
 
 `EmitTT` writes one `tt_um_ashvin_viterbi_<config>` per entry of
 `ViterbiParams.ttVariants` and a small `tt_um_ashvin_viterbi` shim with the
-Verilog parameters of `project.v` (K, D_TB, RATE, G0_OCT, G1_OCT, G2_OCT).
+Verilog parameters of `project.v` (K, D_TB, RATE, G0_OCT, G1_OCT, G2_OCT, and
+`G_OCT_VEC`: polynomial i at `[32*i +: 32]`, zero selects the G*_OCT values).
 The shim picks the matching variant, so `tb.v` and `test.py` run unchanged.
 
 Note: `TB_K=7` in `test/Makefile` builds the RTL with D=42 while `test.py`
@@ -194,8 +225,9 @@ peripheral.
 | cocotb, TB_K=3 (K=3, D=12) | 29/29 pass |
 | cocotb, plain TB_K=7 (RTL D=42, test D=32) | 10/29, same tests and simulated times as `src/` |
 | lockstep pins vs `src/project.v`, 4 configs x 300k random cycles | 0 mismatches |
-| ChiselSim vs `ReferenceModel` (12 tests: K=3/5/7, rate 1/3, D=21, Wm=5 renorm, NORM off, soft 3-bit, FIFO wrapper) | pass |
+| ChiselSim vs `ReferenceModel` (20 tests: K=3/5/7, rate 1/3, 1/4 (K=7, 171/133/165/117) and 1/5 (K=5, 25/27/33/35/37) with 10% channel errors and no decoded bit errors, rate 1/5 soft, D=21, Wm=5 renorm, NORM off, soft 3-bit, FIFO wrapper, n=2..8 elaboration, width rules) | pass |
 | rocket-chip compile + TileLink register-map sim | pass |
 
 Per test, pass/fail and simulated time match the hand-written Verilog in
-every cocotb configuration above.
+every cocotb configuration above. Rates other than 1/2 are checked against
+the Scala model only; there is no cocotb or Verilog reference for them yet.
