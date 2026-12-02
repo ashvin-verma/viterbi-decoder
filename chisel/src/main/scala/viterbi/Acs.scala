@@ -4,20 +4,22 @@ import chisel3._
 import chisel3.util._
 
 /** Path-metric arithmetic hook. The core only uses metrics through these
-  * functions, so a different number system (modulo metrics) swaps in here.
+  * functions: [[ModuloAcs]] (default, acs_core.v on asic-gf180-k7-opt) and
+  * [[SaturatingAcs]] (legacy, asic-gf180-k7-3x4).
   */
 trait AcsArithmetic {
   /** pm + bm in the metric number system. */
   def add(p: ViterbiParams, pm: UInt, bm: UInt): UInt
   /** True when metric a is strictly better (smaller) than b. */
   def better(p: ViterbiParams, a: UInt, b: UInt): Bool
-  /** Value seeded into every state but 0 at the start of a stream. */
-  def infinity(p: ViterbiParams): UInt
+  /** Metric of every state but 0 before the first trellis step. */
+  def initOther(p: ViterbiParams): UInt
   /** Whether the core's MSB renormalization applies to this arithmetic. */
   def supportsNormalization: Boolean
-  /** Whether the core's argmin (seeded with infinity, `<=` toward later
-    * states) is valid for this arithmetic. */
-  def supportsArgmin: Boolean = true
+  /** true: the argmin starts from an all-ones best metric and takes
+    * `pm <= best` (unsigned). false: it starts from a "no candidate yet"
+    * flag and takes `!better(best, pm)`. Both break ties toward the later state. */
+  def orderedArgmin: Boolean
   /** Whether metric width `w` is safe for this code (see each implementation). */
   def metricWidthOk(p: ViterbiParams, w: Int): Boolean
   /** The rule behind [[metricWidthOk]], for error messages. */
@@ -41,13 +43,14 @@ trait AcsArithmetic {
   */
 case object SaturatingAcs extends AcsArithmetic {
   def add(p: ViterbiParams, pm: UInt, bm: UInt): UInt = {
-    val w   = p.metricWidth
+    val w   = p.pmWidth
     val sum = pm.pad(w) +& bm.pad(w)
     Mux(sum(w), Fill(w, 1.U(1.W)), sum(w - 1, 0))
   }
   def better(p: ViterbiParams, a: UInt, b: UInt): Bool = a < b
-  def infinity(p: ViterbiParams): UInt = ((BigInt(1) << p.metricWidth) - 1).U(p.metricWidth.W)
+  def initOther(p: ViterbiParams): UInt = ((BigInt(1) << p.pmWidth) - 1).U(p.pmWidth.W)
   def supportsNormalization = true
+  def orderedArgmin = true
   def metricWidthOk(p: ViterbiParams, w: Int): Boolean = {
     val need = BigInt(p.m + 1) * p.maxBranchMetric
     if (p.normalize) need <= (BigInt(1) << (w - 1)) else need < (BigInt(1) << w)
@@ -56,7 +59,8 @@ case object SaturatingAcs extends AcsArithmetic {
     "saturating: K*Bmax <= 2^(Wm-1) with normalize, K*Bmax < 2^Wm without"
 }
 
-/** Planned: two's-complement (modulo) metrics, e.g. ViterbiParams(metricWidth = 6, acs = ModuloAcs).
+/** acs_core.v (asic-gf180-k7-opt): wrapping Wm-bit metrics, never normalized
+  * or saturated. ViterbiParams picks the smallest safe Wm by default.
   *
   * Metrics wrap freely; a is better than b when (a - b) mod 2^W is
   * negative, which is exact while the spread of live metrics stays below
@@ -68,19 +72,15 @@ case object SaturatingAcs extends AcsArithmetic {
   * offset + M*B must stay below 2^(Wm-1); both hold iff 2^(Wm-2) > M*B.
   * 6 bits cover K=7 rate 1/2 hard decision (16 > 12).
   *
-  * add/better are written out, but the core still assumes an ordered
-  * argmin seeded with `infinity` and a large initial value for the unseeded
-  * states, so elaboration stops at the require in ViterbiCore.
-  * TODO(modulo): seed non-zero states with 2^(W-2) rather than "infinity",
-  *   replace the argmin's best_metric reset with a first-valid flag and use
-  *   `better` for its compare, and drop the NORM path when this is selected.
+  * ACS ties go to p0 (surv = sign of m1 - m0); the argmin uses a valid flag
+  * and the same modulo compare, ties toward the later state.
   */
 case object ModuloAcs extends AcsArithmetic {
-  def add(p: ViterbiParams, pm: UInt, bm: UInt): UInt = (pm +% bm.pad(p.metricWidth))(p.metricWidth - 1, 0)
-  def better(p: ViterbiParams, a: UInt, b: UInt): Bool = (a - b)(p.metricWidth - 1)
-  def infinity(p: ViterbiParams): UInt = (1 << (p.metricWidth - 2)).U(p.metricWidth.W)
+  def add(p: ViterbiParams, pm: UInt, bm: UInt): UInt = (pm +% bm.pad(p.pmWidth))(p.pmWidth - 1, 0)
+  def better(p: ViterbiParams, a: UInt, b: UInt): Bool = (a - b)(p.pmWidth - 1)
+  def initOther(p: ViterbiParams): UInt = (BigInt(1) << (p.pmWidth - 2)).U(p.pmWidth.W)
   def supportsNormalization = false
-  override def supportsArgmin = false
+  def orderedArgmin = false
   def metricWidthOk(p: ViterbiParams, w: Int): Boolean =
     w >= 3 && (BigInt(1) << (w - 2)) > BigInt(p.m) * p.maxBranchMetric
   def metricWidthRule = "modulo: 2^(Wm-2) > (K-1)*Bmax"
@@ -91,11 +91,11 @@ case object ModuloAcs extends AcsArithmetic {
 class AcsUnit(p: ViterbiParams) extends Module {
   override def desiredName = s"AcsUnit_${p.name}"
   val io = IO(new Bundle {
-    val pm0  = Input(UInt(p.metricWidth.W))
-    val pm1  = Input(UInt(p.metricWidth.W))
+    val pm0  = Input(UInt(p.pmWidth.W))
+    val pm1  = Input(UInt(p.pmWidth.W))
     val bm0  = Input(UInt(p.bmWidth.W))
     val bm1  = Input(UInt(p.bmWidth.W))
-    val pm   = Output(UInt(p.metricWidth.W))
+    val pm   = Output(UInt(p.pmWidth.W))
     /** 0 = predecessor p0 survives, 1 = p1 */
     val surv = Output(Bool())
   })

@@ -4,10 +4,13 @@ import chisel3.util.log2Ceil
 
 /** Configuration of one Viterbi decoder instance.
   *
-  * The defaults reproduce `src/` on the asic-gf180-k7-3x4 branch: K=7, D=32,
-  * rate 1/2, (171,133) octal, 8-bit saturating metrics with renormalization,
-  * one radix-2 ACS per cycle, flop path-metric banks, flop survivor buffer,
-  * hard-decision Hamming branch metrics.
+  * The defaults reproduce the taped-out architecture (asic-gf180-k7-opt,
+  * 82d8bdd): K=7, D=32, rate 1/2, (171,133) octal, modulo path metrics of the
+  * smallest safe width (6 bits here), shift-register path-metric banks, a
+  * latch-array survivor memory, one radix-2 ACS per cycle, hard-decision
+  * Hamming branch metrics. [[ViterbiParams.legacy]] selects the earlier
+  * architecture (asic-gf180-k7-3x4: 8-bit saturating metrics with
+  * renormalization, addressed flop banks, flop survivor buffer).
   *
   * Encoder convention (shared with the RTL, the cocotb tests and the FPGA
   * demo): reg = {state, bit_in}, state(0) is the newest bit,
@@ -20,10 +23,12 @@ import chisel3.util.log2Ceil
   * @param tracebackDepth  D: survivor rows kept and traceback steps per decoded bit
   * @param generatorsOctal one generator polynomial per coded bit (rate 1/n, 2 <= n <= 8),
   *                        octal digits, tap i of the polynomial multiplies reg(i)
-  * @param metricWidth     Wm, path metric width; must be at least
-  *                        [[ViterbiParams.minMetricWidth]] (rule in [[AcsArithmetic]])
-  * @param normalize       subtract 2^(Wm-1) from every metric once all have their MSB set
-  * @param acs             ACS arithmetic (saturating today, modulo planned)
+  * @param metricWidth     Wm, path metric width; 0 (default) picks
+  *                        [[ViterbiParams.minMetricWidth]], anything else must be at
+  *                        least that (rule in [[AcsArithmetic]])
+  * @param normalize       saturating metrics only: subtract 2^(Wm-1) from every
+  *                        metric once all have their MSB set
+  * @param acs             ACS arithmetic (modulo or saturating)
   * @param branchMetric    branch metric unit; also fixes the received symbol width
   * @param pathMetrics     path-metric storage implementation
   * @param survivors       survivor storage implementation
@@ -37,12 +42,12 @@ case class ViterbiParams(
   k:               Int                 = 7,
   tracebackDepth:  Int                 = 32,
   generatorsOctal: Seq[String]         = Seq("171", "133"),
-  metricWidth:     Int                 = 8,
-  normalize:       Boolean             = true,
-  acs:             AcsArithmetic       = SaturatingAcs,
+  metricWidth:     Int                 = 0,
+  normalize:       Boolean             = false,
+  acs:             AcsArithmetic       = ModuloAcs,
   branchMetric:    BranchMetricImpl    = HardHamming,
-  pathMetrics:     PathMetricStoreImpl = FlopDoubleBank,
-  survivors:       SurvivorStoreImpl   = FlopCircularBuffer,
+  pathMetrics:     PathMetricStoreImpl = ShiftRegisterPmBank,
+  survivors:       SurvivorStoreImpl   = LatchArraySurvivors,
   acsUnits:        Int                 = 1,
   radix:           Int                 = 2,
   debugTaps:       Boolean             = false,
@@ -53,7 +58,7 @@ case class ViterbiParams(
   require(rate >= 2 && rate <= ViterbiParams.maxRate,
     s"rate 1/n needs 2 <= n <= ${ViterbiParams.maxRate} generator polynomials, got ${rate}")
   require(generators.forall(g => g > 0 && g < (1 << k)), s"each generator must fit in K=$k bits")
-  require(metricWidth >= minMetricWidth,
+  require(metricWidth == 0 || metricWidth >= minMetricWidth,
     s"metricWidth=$metricWidth is too small for K=$k, rate 1/$rate, ${branchMetric} " +
       s"(largest branch metric ${maxBranchMetric}) with ${acs}" +
       (if (acs.supportsNormalization) s", normalize=$normalize" else "") +
@@ -83,6 +88,8 @@ case class ViterbiParams(
   def maxBranchMetric: Int    = branchMetric.maxMetric(this)
   /** Smallest metricWidth the chosen arithmetic accepts for this code. */
   def minMetricWidth:  Int    = acs.minMetricWidth(this)
+  /** The path metric width actually built (metricWidth, or the minimum if 0). */
+  def pmWidth:         Int    = if (metricWidth == 0) minMetricWidth else metricWidth
 
   /** Which bit of the symbol carries generator g, for any rate 1/n:
     * G0 -> bit 1, G1 -> bit 0 (sym = (c0<<1)|c1 as in expected_bits.v),
@@ -104,18 +111,28 @@ case class ViterbiParams(
 
   /** Short name used for module names and output directories. */
   def name: String = tag.getOrElse(
-    s"K${k}_D${tracebackDepth}_G${generatorsOctal.mkString("_")}_W$metricWidth" +
-      (if (normalize) "" else "_nonorm") + branchMetric.suffix + acs.suffix +
+    s"K${k}_D${tracebackDepth}_G${generatorsOctal.mkString("_")}_W$pmWidth" +
+      (if (normalize || !acs.supportsNormalization) "" else "_nonorm") + branchMetric.suffix + acs.suffix +
       pathMetrics.suffix + survivors.suffix)
 }
 
 object ViterbiParams {
   val maxRate = 8
 
+  /** The earlier architecture (asic-gf180-k7-3x4) for any code: 8-bit
+    * saturating metrics with renormalization, addressed flop banks seeded at
+    * the first symbol, flop survivor buffer written at COMMIT. */
+  def legacy(p: ViterbiParams): ViterbiParams = p.copy(
+    metricWidth = 8, normalize = true, acs = SaturatingAcs,
+    pathMetrics = FlopDoubleBank, survivors = FlopCircularBuffer)
+
   /** The configurations test/Makefile selects with TB_K (plus the plain default). */
   val k3:        ViterbiParams = ViterbiParams(k = 3, tracebackDepth = 12, generatorsOctal = Seq("7", "5"))
   val k5:        ViterbiParams = ViterbiParams(k = 5, tracebackDepth = 24, generatorsOctal = Seq("23", "35"))
   val k7:        ViterbiParams = ViterbiParams()
   val k7d42:     ViterbiParams = ViterbiParams(tracebackDepth = 42)
+  /** TT tops behind the tt_um_ashvin_viterbi shim (current architecture). */
   val ttVariants: Seq[ViterbiParams] = Seq(k7, k5, k7d42, k3)
+  /** The same codes in the legacy architecture (checked against the old RTL). */
+  val legacyTtVariants: Seq[ViterbiParams] = ttVariants.map(legacy)
 }

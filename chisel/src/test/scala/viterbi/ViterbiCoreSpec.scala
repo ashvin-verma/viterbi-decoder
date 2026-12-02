@@ -86,31 +86,60 @@ class ViterbiCoreSpec extends AnyFlatSpec {
   val k7r4 = ViterbiParams(generatorsOctal = Seq("171", "133", "165", "117"))
   val k5r5 = ViterbiParams(k = 5, tracebackDepth = 24, generatorsOctal = Seq("25", "27", "33", "35", "37"))
 
-  behavior of "ViterbiCore"
+  def legacy(p: ViterbiParams): ViterbiParams = ViterbiParams.legacy(p)
 
-  it should "decode a noiseless K=5 stream" in check(ViterbiParams.k5, 120, 0.0, 1)
-  it should "match the model on a noisy K=5 stream" in check(ViterbiParams.k5, 400, 0.06, 2)
-  it should "match the model on a noisy K=7 stream (default config)" in check(ViterbiParams.k7, 300, 0.05, 3)
-  it should "match the model on a noisy K=3 stream" in check(ViterbiParams.k3, 300, 0.05, 4)
-  it should "match the model through many renormalizations (Wm=5)" in
-    check(ViterbiParams.k5.copy(metricWidth = 5), 600, 0.1, 5)
-  it should "match the model with normalization off (Wm=6, saturating)" in
-    check(ViterbiParams.k5.copy(metricWidth = 6, normalize = false), 400, 0.1, 6)
-  it should "match the model for a rate-1/3 code (K=7, 133/171/165)" in
-    check(ViterbiParams(generatorsOctal = Seq("133", "171", "165")), 300, 0.05, 7)
+  // Default (modulo / shift-register PM / latch survivors) and legacy
+  // (saturating / addressed flops) architectures on the same codes.
+  for ((arch, a) <- Seq[(String, ViterbiParams => ViterbiParams)]("default" -> (p => p), "legacy" -> legacy)) {
+    behavior of s"ViterbiCore ($arch architecture)"
+
+    it should "decode a noiseless K=5 stream" in check(a(ViterbiParams.k5), 120, 0.0, 1)
+    it should "match the model on a noisy K=5 stream" in check(a(ViterbiParams.k5), 400, 0.06, 2)
+    it should "match the model on a noisy K=7 stream" in check(a(ViterbiParams.k7), 300, 0.05, 3)
+    it should "match the model on a noisy K=3 stream" in check(a(ViterbiParams.k3), 300, 0.05, 4)
+    it should "match the model for a rate-1/3 code (K=7, 133/171/165)" in
+      check(a(ViterbiParams(generatorsOctal = Seq("133", "171", "165"))), 300, 0.05, 7)
+    it should "match the model and correct errors at rate 1/4 (K=7)" in
+      check(a(k7r4), 300, 0.10, 13, maxBitErrors = Some(0))
+    it should "match the model with a non-power-of-two depth (K=5, D=21)" in
+      check(a(ViterbiParams.k5.copy(tracebackDepth = 21)), 300, 0.05, 8)
+  }
+
+  behavior of "ViterbiCore (default architecture, more codes)"
+
+  it should "match the model on a long noisy K=7 stream (many metric wraps)" in
+    check(ViterbiParams.k7, 1500, 0.08, 16)
+  it should "match the model on a noisy K=5 rate-1/3 stream" in
+    check(ViterbiParams(k = 5, tracebackDepth = 24, generatorsOctal = Seq("25", "33", "37")), 400, 0.08, 17)
   it should "decode rate 1/4 (K=7, 171/133/165/117) noiselessly" in check(k7r4, 150, 0.0, 12)
-  it should "match the model and correct errors at rate 1/4 (K=7)" in
-    check(k7r4, 300, 0.10, 13, maxBitErrors = Some(0))
   it should "match the model and correct errors at rate 1/5 (K=5, 25/27/33/35/37)" in
     check(k5r5, 400, 0.10, 14, maxBitErrors = Some(0))
   it should "match the model at rate 1/5 with 2-bit soft symbols (Wm=9)" in
     check(k5r5.copy(branchMetric = SoftDecision(2), metricWidth = 9), 300, 0.3, 15, soft = Some(2))
-  it should "match the model with a non-power-of-two depth (K=5, D=21)" in
-    check(ViterbiParams.k5.copy(tracebackDepth = 21), 300, 0.05, 8)
   it should "decode noiseless 3-bit soft symbols (K=5)" in
     check(ViterbiParams.k5.copy(branchMetric = SoftDecision(3)), 120, 0.0, 9, soft = Some(3))
+  it should "match the model on noisy 3-bit soft symbols (K=5)" in
+    check(ViterbiParams.k5.copy(branchMetric = SoftDecision(3)), 300, 0.3, 10, soft = Some(3))
+
+  behavior of "ViterbiCore (hooks mixed across architectures)"
+
+  it should "match the model: modulo metrics, flop banks, flop survivors" in
+    check(legacy(ViterbiParams.k5).copy(acs = ModuloAcs, normalize = false, metricWidth = 0), 400, 0.08, 18)
+  it should "match the model: saturating metrics, shift-register banks, latch survivors" in
+    check(ViterbiParams.k5.copy(acs = SaturatingAcs, normalize = true, metricWidth = 8), 400, 0.08, 19)
+  it should "match the model: modulo metrics, shift-register banks, flop survivors" in
+    check(ViterbiParams.k7.copy(survivors = FlopCircularBuffer), 300, 0.06, 20)
+  it should "match the model: modulo metrics, flop banks, latch survivors" in
+    check(ViterbiParams.k7.copy(pathMetrics = FlopDoubleBank), 300, 0.06, 21)
+
+  behavior of "ViterbiCore (legacy saturating metrics)"
+
+  it should "match the model through many renormalizations (Wm=5)" in
+    check(legacy(ViterbiParams.k5).copy(metricWidth = 5), 600, 0.1, 5)
+  it should "match the model with normalization off (Wm=6)" in
+    check(legacy(ViterbiParams.k5).copy(metricWidth = 6, normalize = false), 400, 0.1, 6)
   it should "match the model on noisy 3-bit soft symbols (K=5, Wm=10)" in
-    check(ViterbiParams.k5.copy(branchMetric = SoftDecision(3), metricWidth = 10), 300, 0.3, 10, soft = Some(3))
+    check(legacy(ViterbiParams.k5).copy(branchMetric = SoftDecision(3), metricWidth = 10), 300, 0.3, 10, soft = Some(3))
 
   "ViterbiStream" should "deliver every decoded bit through small FIFOs with a slow reader" in {
     val sp   = ViterbiStreamParams(core = ViterbiParams.k5, symbolDepth = 4, bitDepth = 3)
@@ -164,15 +193,16 @@ class ViterbiCoreSpec extends AnyFlatSpec {
   }
 
   it should "derive the minimum metric width and reject smaller ones" in {
-    assert(ViterbiParams.k7.minMetricWidth == 5)           // 7*2 = 14 <= 16
-    assert(k7r4.minMetricWidth == 6)                        // 7*4 = 28 <= 32
-    assert(ViterbiParams.k5.copy(normalize = false).minMetricWidth == 4) // 5*2 = 10 < 16
-    assert(ViterbiParams.k7.copy(acs = ModuloAcs, normalize = false, metricWidth = 6).minMetricWidth == 6) // 16 > 12
-    assert(k7r4.copy(acs = ModuloAcs, normalize = false).minMetricWidth == 7) // 32 > 24
-    val e = intercept[IllegalArgumentException](ViterbiParams.k7.copy(metricWidth = 4))
-    assert(e.getMessage.contains("need at least 5"))
-    assertThrows[IllegalArgumentException](k7r4.copy(metricWidth = 5))
-    assertThrows[IllegalArgumentException](ViterbiParams.k7.copy(branchMetric = SoftDecision(4))) // 7*30 > 128
+    assert(ViterbiParams.k7.minMetricWidth == 6 && ViterbiParams.k7.pmWidth == 6) // modulo: 16 > 6*2
+    assert(k7r4.minMetricWidth == 7)                                              // modulo: 32 > 6*4
+    assert(ViterbiParams(generatorsOctal = Seq("133", "171", "165")).pmWidth == 7) // 32 > 6*3
+    assert(legacy(ViterbiParams.k7).minMetricWidth == 5)                          // sat: 7*2 <= 16
+    assert(legacy(k7r4).minMetricWidth == 6)                                      // sat: 7*4 <= 32
+    assert(legacy(ViterbiParams.k5).copy(normalize = false).minMetricWidth == 4)  // sat: 5*2 < 16
+    val e = intercept[IllegalArgumentException](ViterbiParams.k7.copy(metricWidth = 5))
+    assert(e.getMessage.contains("need at least 6"))
+    assertThrows[IllegalArgumentException](k7r4.copy(metricWidth = 6))
+    assertThrows[IllegalArgumentException](legacy(ViterbiParams.k7).copy(branchMetric = SoftDecision(4))) // 7*30 > 128
   }
 
   "TinyTapeoutTop" should "elaborate for rate 1/4 and 1/5 and reject 1/7" in {
@@ -182,12 +212,12 @@ class ViterbiCoreSpec extends AnyFlatSpec {
       ViterbiParams(k = 5, tracebackDepth = 24, generatorsOctal = Seq("25", "27", "33", "35", "37", "23", "31")))))
   }
 
-  "Planned variants" should "fail elaboration with a pointer to their TODO" in {
-    for (p <- Seq(ViterbiParams.k5.copy(pathMetrics = ShiftRegisterPmBank),
-                  ViterbiParams.k5.copy(survivors = LatchArraySurvivors))) {
-      assertThrows[NotImplementedError](circt.stage.ChiselStage.emitCHIRRTL(new ViterbiCore(p)))
-    }
-    assertThrows[IllegalArgumentException](
-      circt.stage.ChiselStage.emitCHIRRTL(new ViterbiCore(ViterbiParams.k5.copy(acs = ModuloAcs, metricWidth = 6, normalize = false))))
+  "ViterbiParams" should "default to the taped-out architecture" in {
+    val p = ViterbiParams()
+    assert(p.acs == ModuloAcs && p.pathMetrics == ShiftRegisterPmBank && p.survivors == LatchArraySurvivors)
+    assert(!p.normalize && p.pmWidth == 6)
+    val l = legacy(p)
+    assert(l.acs == SaturatingAcs && l.pathMetrics == FlopDoubleBank && l.survivors == FlopCircularBuffer)
+    assert(l.normalize && l.pmWidth == 8)
   }
 }

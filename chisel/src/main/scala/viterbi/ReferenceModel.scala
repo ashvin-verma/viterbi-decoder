@@ -6,8 +6,9 @@ import scala.collection.mutable.ArrayBuffer
   * bit-accurate model of the streaming decoder (same metric saturation,
   * renormalization, tie-breaks, warm-up and D-step traceback), so hardware
   * output can be compared bit for bit, with or without channel errors.
-  * Hard decision and [[SoftDecision]] branch metrics are modelled; the
-  * arithmetic is [[SaturatingAcs]] (the only one the core elaborates).
+  * Hard decision and [[SoftDecision]] branch metrics and both ACS
+  * arithmetics ([[ModuloAcs]], [[SaturatingAcs]]) are modelled. Storage
+  * choices do not change the decoded bits, so the model ignores them.
   */
 object ReferenceModel {
 
@@ -40,19 +41,23 @@ object ReferenceModel {
 
   /** Streaming decoder model; feed symbols one at a time. */
   class Decoder(p: ViterbiParams) {
-    require(p.acs == SaturatingAcs)
+    require(p.acs == SaturatingAcs || p.acs == ModuloAcs, s"no model for ${p.acs}")
+    private val modulo = p.acs == ModuloAcs
     private val s    = p.numStates
     private val d    = p.tracebackDepth
-    private val wm   = p.metricWidth
+    private val wm   = p.pmWidth
     private val inf  = (1 << wm) - 1
     private val msb  = 1 << (p.m - 1)
-    private var pm   = Array.tabulate(s)(i => if (i == 0) 0 else inf)
+    private val init = if (modulo) 1 << (wm - 2) else inf
+    private var pm   = Array.tabulate(s)(i => if (i == 0) 0 else init)
     private var norm = false
     private val rows = Array.fill(d)(new Array[Boolean](s))
     private var wrPtr   = 0
     private var commits = 0L
 
-    private def sat(a: Int, b: Int) = math.min(a + b, inf)
+    private def add(a: Int, b: Int) = if (modulo) (a + b) & inf else math.min(a + b, inf)
+    /** a strictly better than b */
+    private def lt(a: Int, b: Int)  = if (modulo) ((a - b) & inf) >= (1 << (wm - 1)) else a < b
 
     /** Returns the decoded bit produced by this symbol's traceback, if any. */
     def step(rx: Int, forceState0: Boolean = false): Option[Int] = {
@@ -60,17 +65,20 @@ object ReferenceModel {
       val row   = rows(wrPtr)
       var best  = inf
       var bestS = 0
+      var bestV = false
       for (j <- 0 until s) {
         val p0  = j >> 1
         val p1  = p0 | msb
         val b   = j & 1
         def rn(x: Int) = if (norm) x & (inf >> 1) else x
-        val m0  = sat(rn(pm(p0)), branchMetric(p, rx, p.expectedSymbol(p0, b)))
-        val m1  = sat(rn(pm(p1)), branchMetric(p, rx, p.expectedSymbol(p1, b)))
-        val sv  = m1 < m0
+        val m0  = add(rn(pm(p0)), branchMetric(p, rx, p.expectedSymbol(p0, b)))
+        val m1  = add(rn(pm(p1)), branchMetric(p, rx, p.expectedSymbol(p1, b)))
+        val sv  = lt(m1, m0)
         next(j) = if (sv) m1 else m0
         row(j)  = sv
-        if (next(j) <= best) { best = next(j); bestS = j }
+        // ties toward the later state; modulo starts from "no candidate"
+        if ((!modulo || bestV) && lt(best, next(j))) ()
+        else { best = next(j); bestS = j; bestV = true }
       }
       norm = p.normalize && (best & (1 << (wm - 1))) != 0
       pm = next
