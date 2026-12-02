@@ -11,7 +11,7 @@ import circt.stage.ChiselStage
   *   sbt "runMain viterbi.EmitCore [outDir]"  the default ViterbiCore alone
   *
   * The shim has the Verilog parameters of project.v (K, D_TB, RATE, G0_OCT,
-  * G1_OCT, G2_OCT), so test/tb.v can override them exactly as it does for the
+  * G1_OCT, G2_OCT, G_OCT_VEC), so test/tb.v can override them exactly as it does for the
   * hand-written RTL; it instantiates the pre-elaborated variant that matches,
   * and stops the simulation if there is none.
   */
@@ -47,8 +47,11 @@ object Emit {
     val branches = variants.zipWithIndex.map { case (v, i) =>
       val g = v.generators
       val g2 = if (v.rate > 2) g(2) else 0
+      // G_OCT_VEC: entry i at [32*i +: 32]; zero means use G0/G1/G2_OCT.
+      val vec = g.zipWithIndex.map { case (x, i) => BigInt(x) << (32 * i) }.sum
+      val legacy = if (v.rate <= 3) s"G0_OCT == ${g(0)} && G1_OCT == ${g(1)} && G2_OCT == $g2" else "0"
       val cond = s"K == ${v.k} && D_TB == ${v.tracebackDepth} && RATE == ${v.rate} && " +
-        s"G0_OCT == ${g(0)} && G1_OCT == ${g(1)} && G2_OCT == $g2"
+        s"((G_OCT_VEC == 0) ? ($legacy) : (G_OCT_VEC == ${8 * 32}'h${vec.toString(16)}))"
       val kw = if (i == 0) "if" else "else if"
       s"""    $kw ($cond) begin : g_${v.name}
          |      tt_um_ashvin_viterbi_${v.name} u_variant ($conn);
@@ -65,7 +68,9 @@ object Emit {
        |    parameter RATE = ${d.rate},
        |    parameter G0_OCT = 'o${d.generatorsOctal(0)},
        |    parameter G1_OCT = 'o${d.generatorsOctal(1)},
-       |    parameter G2_OCT = 'o0
+       |    parameter G2_OCT = 'o0,
+       |    // Rate 1/n polynomials, entry i at [32*i +: 32]; zero selects G0/G1/G2_OCT.
+       |    parameter [${8 * 32 - 1}:0] G_OCT_VEC = 0
        |) (
        |$ports
        |);

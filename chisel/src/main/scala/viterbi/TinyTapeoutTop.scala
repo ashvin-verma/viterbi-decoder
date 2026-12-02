@@ -3,12 +3,13 @@ package viterbi
 import chisel3._
 import chisel3.util._
 
-/** sym_unpacker_4x.v / sym_unpacker_2x3.v: one byte in, 8/width symbols out,
-  * symbol 0 in the low bits. Synchronous reset. */
+/** sym_unpacker_4x.v / sym_unpacker_2x3.v: one byte in, floor(8/width)
+  * symbols out, symbol 0 in the low bits, unused high bits ignored.
+  * Synchronous reset. Widths other than 2 and 3 have no Verilog counterpart. */
 class SymUnpacker(symWidth: Int, tag: String) extends Module {
   override def desiredName = s"SymUnpacker_${tag}"
+  require(symWidth >= 1 && symWidth <= 8, "symbols must fit in a byte")
   private val n = 8 / symWidth
-  require(n >= 2, "symbols must be at most 4 bits wide")
   val io = IO(new Bundle {
     val in  = Flipped(Decoupled(UInt(8.W)))
     val out = Decoupled(UInt(symWidth.W))
@@ -17,7 +18,7 @@ class SymUnpacker(symWidth: Int, tag: String) extends Module {
   val outValid = RegInit(false.B)
   val sym      = RegInit(0.U(symWidth.W))
   val byteBuf  = RegInit(0.U(8.W))
-  val symCount = RegInit(0.U(log2Ceil(n).W))
+  val symCount = RegInit(0.U(math.max(1, log2Ceil(n)).W))
   val hasData  = RegInit(false.B)
 
   val syms = VecInit((0 until n).map(i => byteBuf((i + 1) * symWidth - 1, i * symWidth)))
@@ -35,7 +36,7 @@ class SymUnpacker(symWidth: Int, tag: String) extends Module {
       inReady  := true.B
     }.otherwise {
       symCount := symCount + 1.U
-      sym      := syms(symCount + 1.U)
+      if (n > 1) sym := syms(symCount + 1.U)
     }
   }
   io.in.ready  := inReady
@@ -83,6 +84,7 @@ class BitPacker(tag: String) extends Module {
   */
 class TinyTapeoutTop(p: ViterbiParams, moduleName: Option[String] = None) extends RawModule {
   require(p.branchMetric == HardHamming, "the TT pinout carries hard-decision symbols only")
+  require(p.rate <= 6, s"rate 1/${p.rate}: Mode 0 symbols on ui_in[n:1] must stay below the mode pin ui_in[7]")
   override def desiredName = moduleName.getOrElse(s"tt_um_ashvin_viterbi_${p.name}")
 
   val ui_in   = IO(Input(UInt(8.W)))
