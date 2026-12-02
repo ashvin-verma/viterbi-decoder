@@ -34,14 +34,16 @@ def bits_msb(data):
 
 
 class ConvEnc:
-    """K=7, G1 = 1+D+D^2+D^3+D^6 (171), G2 = 1+D^2+D^3+D^5+D^6 (133), G2 inverted."""
-    def __init__(self):
+    """K=7, G1 = 1+D+D^2+D^3+D^6 (171), G2 = 1+D^2+D^3+D^5+D^6 (133), G2 inverted
+    (rate 1/2) or not (punctured codes, 131.0-B 3.4.1)."""
+    def __init__(self, invert=True):
         self.d = [0] * 6          # d[0] = u(n-1) ... d[5] = u(n-6)
+        self.inv = int(invert)
 
     def bit(self, u):
         d = self.d
         g1 = u ^ d[0] ^ d[1] ^ d[2] ^ d[5]
-        g2 = 1 ^ u ^ d[1] ^ d[2] ^ d[4] ^ d[5]
+        g2 = self.inv ^ u ^ d[1] ^ d[2] ^ d[4] ^ d[5]
         self.d = [u] + d[:5]
         return (g1 << 1) | g2
 
@@ -53,18 +55,43 @@ _RS_VEC = json.load(open(os.path.join(os.path.dirname(__file__), "ccsds_rs_vecto
 RS_CODEWORDS = {bytes.fromhex(c)[:223]: bytes.fromhex(c) for c in _RS_VEC["codewords"]}
 
 
-def reference(frames, rand_en, bypass, rs=False):
+# CCSDS 131.0-B-5 table 3-1: (C1 row, C2 row) per rate code (uio_in[2:0]).
+PUNCTURE = {1: ("10", "11"), 2: ("101", "110"), 3: ("10101", "11010"),
+            4: ("1000101", "1111010")}
+PUNC_NAME = {0: "1/2", 1: "2/3", 2: "3/4", 3: "5/6", 4: "7/8"}
+
+
+def reference(frames, rand_en, bypass, rs=False, punc=0):
     """frames: list of byte strings. Returns list of (sym, first) per output symbol.
     With rs, each frame must be one of the 223-byte RS vector payloads and the
     sent bytes are its full 255-byte codeword."""
-    enc, out = ConvEnc(), []
+    enc, out, t = ConvEnc(invert=(punc == 0)), [], 0
     for fr in frames:
         if rs:
             fr = RS_CODEWORDS[fr]
         payload = bytes(a ^ b for a, b in zip(fr, randomizer(len(fr)))) if rand_en else fr
         for i, u in enumerate(bits_msb(ASM + payload)):
-            out.append(((u << 1) if bypass else enc.bit(u), i == 0))
+            if bypass:
+                out.append((u << 1, False, i == 0))
+                continue
+            sym = enc.bit(u)
+            if punc:
+                c1, c2 = PUNCTURE[punc]
+                k = t % len(c1)
+                t += 1
+                if c1[k] == "0":          # C2 only
+                    out.append(((sym & 1) << 1, True, i == 0))
+                    continue
+                if c2[k] == "0":          # C1 only
+                    out.append((sym & 2, True, i == 0))
+                    continue
+            out.append((sym, False, i == 0))
     return out
+
+
+def channel_bits(syms):
+    """Channel bits in time order from (sym, single, first) tuples."""
+    return [b for sym, single, _ in syms for b in ((sym >> 1,) if single else (sym >> 1, sym & 1))]
 
 
 def _libfec_style(bits):
@@ -87,11 +114,15 @@ def test_reference_self_check():
 
 
 # ------------------------------- driver --------------------------------
-async def _start(dut, rand_en, bypass, rs=False):
+_CLK = None
+
+async def _start(dut, rand_en, bypass, rs=False, punc=0):
+    global _CLK
     test_reference_self_check()
-    cocotb.start_soon(Clock(dut.clk, PERIOD_NS, unit="ns").start())
+    if _CLK is None or _CLK.done():      # one clock per test, even across _run calls
+        _CLK = cocotb.start_soon(Clock(dut.clk, PERIOD_NS, unit="ns").start())
     dut.ena.value = 1
-    dut.uio_in.value = 0
+    dut.uio_in.value = punc        # rate code, latched while TX is off
     dut.ui_in.value = 0
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 20 if GL_TEST else 5)
@@ -104,10 +135,10 @@ async def _start(dut, rand_en, bypass, rs=False):
     return cfg
 
 
-async def _run(dut, frames, rand_en, bypass, ready_prob=1.0, seed=1, rs=False):
+async def _run(dut, frames, rand_en, bypass, ready_prob=1.0, seed=1, rs=False, punc=0):
     rng = random.Random(seed)
-    cfg = await _start(dut, rand_en, bypass, rs)
-    want = reference(frames, rand_en, bypass, rs)
+    cfg = await _start(dut, rand_en, bypass, rs, punc)
+    want = reference(frames, rand_en, bypass, rs, punc)
     queue = [(b, i == 0) for fr in frames for i, b in enumerate(fr)]
     got, qi, idle = [], 0, 0
     # Drive on the falling edge; check handshakes with the values seen at the
@@ -128,15 +159,17 @@ async def _run(dut, frames, rand_en, bypass, ready_prob=1.0, seed=1, rs=False):
         if (v & 1) and (uo & 1):
             qi += 1
         if (v >> 4 & 1) and (uo >> 1 & 1):
-            got.append((uo >> 2 & 3, bool(uo >> 4 & 1)))
+            single = bool(uo >> 5 & 1)
+            sym = (uo >> 2 & 3) & (2 if single else 3)
+            got.append((sym, single, bool(uo >> 4 & 1)))
             idle = 0
         else:
             idle += 1
             assert idle < 200, f"stalled after {len(got)}/{len(want)} symbols"
     for k, (g, w) in enumerate(zip(got, want)):
         assert g == w, f"symbol {k}: got {g} want {w}"
-    dut._log.info("CCSDS TX: %d frames, %d symbols match (rand=%d bypass=%d ready=%.2f)",
-                  len(frames), len(got), rand_en, bypass, ready_prob)
+    dut._log.info("CCSDS TX: %d frames, %d symbols match (rand=%d bypass=%d ready=%.2f rate=%s)",
+                  len(frames), len(got), rand_en, bypass, ready_prob, PUNC_NAME[punc])
     return got
 
 
@@ -186,7 +219,7 @@ async def test_ccsds_tx_dump_for_ots_decoder(dut):
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(out, "symbols.bin"), "wb") as fh:
             # one byte per channel bit, G1 then (inverted) G2, as sent on air
-            fh.write(bytes(b for sym, _ in got for b in (sym >> 1, sym & 1)))
+            fh.write(bytes(channel_bits(got)))
         with open(os.path.join(out, "frames.bin"), "wb") as fh:
             fh.write(b"".join(frames))
 
@@ -215,6 +248,32 @@ async def test_ccsds_tx_rs_dump_for_ots_decoder(dut):
         out = os.path.join(out, "rs")
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(out, "symbols.bin"), "wb") as fh:
-            fh.write(bytes(b for sym, _ in got for b in (sym >> 1, sym & 1)))
+            fh.write(bytes(channel_bits(got)))
         with open(os.path.join(out, "frames.bin"), "wb") as fh:
             fh.write(b"".join(frames))
+
+
+@cocotb.test()
+async def test_ccsds_tx_punctured(dut):
+    """All four punctured rates (131.0-B table 3-1), no G2 inversion, with
+    back-pressure; the pattern phase runs on across frames."""
+    for punc in (1, 2, 3, 4):
+        await _run(dut, _frames(30 + punc, 3), rand_en=1, bypass=0, ready_prob=0.6,
+                   seed=punc, punc=punc)
+
+
+@cocotb.test()
+async def test_ccsds_tx_punctured_dump_for_ots_decoder(dut):
+    """Eight 223-byte frames per punctured rate; with CCSDS_DUMP=<dir> writes
+    <dir>/p<code>/ for ots_punctured.py (GNU Radio depuncture + gr-satellites)."""
+    frames = _frames(21, 8, lo=223, hi=224)
+    for punc in (1, 2, 3, 4):
+        got = await _run(dut, frames, rand_en=1, bypass=0, punc=punc)
+        out = os.environ.get("CCSDS_DUMP")
+        if out:
+            out = os.path.join(out, f"p{punc}")
+            os.makedirs(out, exist_ok=True)
+            with open(os.path.join(out, "symbols.bin"), "wb") as fh:
+                fh.write(bytes(channel_bits(got)))
+            with open(os.path.join(out, "frames.bin"), "wb") as fh:
+                fh.write(b"".join(frames))

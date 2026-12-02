@@ -19,6 +19,14 @@
  * randomized along with the data, as the standard specifies. Field polynomial
  * 0x187, roots alpha^(11*(112+j)), j=0..31; checked against gr-satellites'
  * encode_rs (test/ccsds_rs_vectors.json).
+ *
+ * punc_cfg (sampled while rst is high) selects the punctured codes of 131.0-B
+ * section 3.4 / table 3-1: 0 = rate 1/2 (G2 inverted), 1 = 2/3, 2 = 3/4,
+ * 3 = 5/6, 4 = 7/8 (no inversion on punctured codes, 3.4.1(5)); other codes
+ * mean 1/2. The puncture pattern runs continuously from reset (the receiver
+ * resolves its phase, as it must, since the ASM is only visible after
+ * decoding). When a bit time sends one channel symbol only, out_single is
+ * high and the symbol is in out_sym[1]; otherwise out_sym = {C1, C2}.
  */
 `default_nettype none
 
@@ -28,6 +36,7 @@ module ccsds_tx (
     input  wire       rand_en,
     input  wire       conv_bypass,
     input  wire       rs_en,
+    input  wire [2:0] punc_cfg,
 
     input  wire       in_valid,
     input  wire       in_first,
@@ -37,6 +46,7 @@ module ccsds_tx (
     output reg        out_valid,
     output reg  [1:0] out_sym,
     output reg        out_first,   // with the first symbol of each ASM
+    output reg        out_single,  // only out_sym[1] is a channel symbol
     input  wire       out_ready
 );
 
@@ -116,7 +126,27 @@ module ccsds_tx (
   // ---- K=7 encoder ----
   reg [5:0] d;           // d[0] = u(n-1) ... d[5] = u(n-6)
   wire g1 = bit_now ^ d[0] ^ d[1] ^ d[2] ^ d[5];          // 1+D+D^2+D^3+D^6
-  wire g2 = ~(bit_now ^ d[1] ^ d[2] ^ d[4] ^ d[5]);       // 1+D^2+D^3+D^5+D^6, inverted
+  wire g2u = bit_now ^ d[1] ^ d[2] ^ d[4] ^ d[5];         // 1+D^2+D^3+D^5+D^6
+
+  // ---- puncturing (table 3-1): {C1, C2} transmit mask per bit time ----
+  reg [2:0] punc;        // rate code, 0 = 1/2
+  reg [2:0] ph;          // position in the pattern
+  reg [1:0] pmask;
+  reg [2:0] plast;
+  always @* begin
+    pmask = 2'b11; plast = 3'd0;
+    case (punc)
+      3'd1: begin plast = 3'd1; pmask = (ph == 3'd0) ? 2'b11 : 2'b01; end
+      3'd2: begin plast = 3'd2;
+        case (ph) 3'd0: pmask = 2'b11; 3'd1: pmask = 2'b01; default: pmask = 2'b10; endcase end
+      3'd3: begin plast = 3'd4;
+        case (ph) 3'd0: pmask = 2'b11; 3'd1, 3'd3: pmask = 2'b01; default: pmask = 2'b10; endcase end
+      3'd4: begin plast = 3'd6;
+        case (ph) 3'd0: pmask = 2'b11; 3'd4, 3'd6: pmask = 2'b10; default: pmask = 2'b01; endcase end
+      default: ;
+    endcase
+  end
+  wire g2 = (punc == 3'd0) ? ~g2u : g2u;   // G2 inverted at rate 1/2 only
 
   integer j;
   always @(posedge clk) begin
@@ -146,12 +176,18 @@ module ccsds_tx (
       asm_idx <= 2'd0; asm_busy <= 1'b0; asm_done <= 1'b0; first_pend <= 1'b0;
       lfsr <= 8'hFF;
       d <= 6'd0;
-      out_valid <= 1'b0; out_sym <= 2'b00; out_first <= 1'b0;
+      punc <= (punc_cfg <= 3'd4) ? punc_cfg : 3'd0;
+      ph <= 3'd0;
+      out_valid <= 1'b0; out_sym <= 2'b00; out_first <= 1'b0; out_single <= 1'b0;
     end else begin
       // output register
       if (shift_en) begin
         out_valid <= 1'b1;
-        out_sym   <= conv_bypass ? {bit_now, 1'b0} : {g1, g2};
+        out_sym   <= conv_bypass       ? {bit_now, 1'b0} :
+                     (pmask == 2'b11) ? {g1, g2} :
+                     pmask[1]         ? {g1, 1'b0} : {g2, 1'b0};
+        out_single <= !conv_bypass && (pmask != 2'b11);
+        if (!conv_bypass) ph <= (ph == plast) ? 3'd0 : ph + 3'd1;
         out_first <= first_pend;
         first_pend <= 1'b0;
         if (!conv_bypass) d <= {d[4:0], bit_now};

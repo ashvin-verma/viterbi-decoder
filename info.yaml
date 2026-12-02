@@ -52,14 +52,14 @@ pinout:
   uo[2]: "rx_sym_ready (both modes)"
   uo[3]: "M1:busy"
   uo[4]: "M1:done"
-  uo[5]: ""
+  uo[5]: "TX: single symbol (punctured)"
   uo[6]: ""
   uo[7]: ""
 
   # Bidirectional pins
-  uio[0]: "M1:data_io[0]"
-  uio[1]: "M1:data_io[1]"
-  uio[2]: "M1:data_io[2]"
+  uio[0]: "M1:data_io[0] / TX: data[0], rate code[0] while TX off"
+  uio[1]: "M1:data_io[1] / TX: data[1], rate code[1] while TX off"
+  uio[2]: "M1:data_io[2] / TX: data[2], rate code[2] while TX off"
   uio[3]: "M1:data_io[3]"
   uio[4]: "M1:data_io[4]"
   uio[5]: "M1:data_io[5]"

@@ -209,10 +209,13 @@ module tt_um_ashvin_viterbi #(
   //   ui_in[2] = randomizer on   ui_in[4] = symbol out_ready
   //   ui_in[5] = bypass convolutional encoder
   //   ui_in[3] = Reed-Solomon (255,223) on: 223-byte frames, 32 parity bytes added
+  //   uio_in[2:0] while ui_in[6] is low = conv code rate: 0 1/2, 1 2/3, 2 3/4,
+  //     3 5/6, 4 7/8 (punctured, CCSDS 131.0-B table 3-1)
+  //   uo_out[5] = only one channel symbol this bit time (punctured), in uo_out[3]
   //   uo_out[0] = byte_in_ready  uo_out[1] = sym_valid
   //   uo_out[3:2] = {G1, G2 inverted}  uo_out[4] = first symbol of an ASM
   // ---------------------------------------------------------------
-  wire       tx_in_ready, tx_out_valid, tx_out_first;
+  wire       tx_in_ready, tx_out_valid, tx_out_first, tx_out_single;
   wire [1:0] tx_out_sym;
 
   ccsds_tx ccsds_tx_inst (
@@ -221,6 +224,7 @@ module tt_um_ashvin_viterbi #(
     .rand_en     (ui_in[2]),
     .conv_bypass (ui_in[5]),
     .rs_en       (ui_in[3]),
+    .punc_cfg    (uio_in[2:0]),
     .in_valid    (ui_in[0]),
     .in_first    (ui_in[1]),
     .in_byte     (uio_in),
@@ -228,6 +232,7 @@ module tt_um_ashvin_viterbi #(
     .out_valid   (tx_out_valid),
     .out_sym     (tx_out_sym),
     .out_first   (tx_out_first),
+    .out_single  (tx_out_single),
     .out_ready   (ui_in[4])
   );
 
@@ -236,7 +241,8 @@ module tt_um_ashvin_viterbi #(
   assign uo_out[2] = tx ? tx_out_sym[0]  : rx_sym_ready_i;
   assign uo_out[3] = tx ? tx_out_sym[1]  : mode ? batch_busy    : 1'b0;
   assign uo_out[4] = tx ? tx_out_first   : mode ? batch_done    : 1'b0;
-  assign uo_out[7:5] = 3'b0;
+  assign uo_out[5]   = tx ? tx_out_single  : 1'b0;
+  assign uo_out[7:6] = 2'b0;
 
   // ---------------------------------------------------------------
   // Bidirectional I/O
