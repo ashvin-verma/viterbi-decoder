@@ -678,6 +678,16 @@ def _m1_set_read_ack(dut, val):
     dut.ui_in.value = _ui_in_shadow
 
 
+def _m1_set_read_en(dut, val):
+    """Set ui_in[5] = read_en (chip drives uio with the output byte)."""
+    global _ui_in_shadow
+    if val:
+        _ui_in_shadow |= 0x20
+    else:
+        _ui_in_shadow &= ~0x20
+    dut.ui_in.value = _ui_in_shadow
+
+
 async def _m1_reset(dut):
     """Reset the DUT and configure for Mode 1."""
     global _ui_in_shadow
@@ -721,6 +731,7 @@ async def _m1_send_byte(dut, byte_val):
         raise AssertionError("byte_in_ready never asserted (timeout waiting to send byte)")
 
     # Drive the byte on uio_in and assert byte_valid
+    assert _safe_int(dut.uio_oe.value) == 0x00, "uio driven by chip while host writes a byte"
     dut.uio_in.value = byte_val & 0xFF
     _m1_set_byte_valid(dut, 1)
     await RisingEdge(dut.clk)
@@ -803,16 +814,22 @@ async def _m1_run_frame(dut, info_bits):
     for _ in range(max_cycles):
         # Priority 1: read any available output byte immediately
         if _m1_get_byte_out_valid(dut):
+            # Turn the uio pads around, as a silicon host must, then read.
+            _m1_set_read_en(dut, 1)
+            await RisingEdge(dut.clk)
+            assert _safe_int(dut.uio_oe.value) == 0xFF, "uio_oe not 0xFF while read_en"
             out_byte = _safe_int(dut.uio_out.value) & 0xFF
             output_bytes.append(out_byte)
             _m1_set_read_ack(dut, 1)
             await RisingEdge(dut.clk)
             _m1_set_read_ack(dut, 0)
+            _m1_set_read_en(dut, 0)
             await RisingEdge(dut.clk)
             continue
 
         # Priority 2: send next input byte if unpacker is ready
         if send_idx < len(all_input_bytes) and _m1_get_byte_in_ready(dut):
+            assert _safe_int(dut.uio_oe.value) == 0x00, "uio driven by chip while host writes a byte"
             dut.uio_in.value = all_input_bytes[send_idx] & 0xFF
             _m1_set_byte_valid(dut, 1)
             await RisingEdge(dut.clk)
