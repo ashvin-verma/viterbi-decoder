@@ -15,6 +15,11 @@
   "//": "Users have reported that values up to 80 worked well for them.",
   "PL_TARGET_DENSITY_PCT": 70,
 
+  "//": "Let the legalizer move cells farther (default 500 x 100 um): at 75-81%",
+  "//": "utilization the 3x2 builds failed DPL-0036 on 1-3 buffers with no free site in reach.",
+  "PL_MAX_DISPLACEMENT_X": 1000,
+  "PL_MAX_DISPLACEMENT_Y": 400,
+
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
   "CLOCK_PERIOD": 70,
@@ -54,8 +59,9 @@
   "//": "latch row enables) with ~3k buffers (47k um2, 13% of the design) at",
   "//": "fanout 10 / slew margin 20%, and signoff still showed 640 slew warnings.",
   "//": "Setup slack is >20 ns at 70 ns, so allow wider fanout and no slew margin;",
+  "//": "32 because each one-hot state select of the survivor read drives D<=32 rows.",
   "//": "the capacitance margin stays.",
-  "MAX_FANOUT_CONSTRAINT": 24,
+  "MAX_FANOUT_CONSTRAINT": 32,
   "DESIGN_REPAIR_MAX_SLEW_PCT": 0,
   "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 0,
 

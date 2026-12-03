@@ -55,7 +55,22 @@ module survivor_latch #(
     end
   endgenerate
 
-  assign surv_bit = rows[{rd_time, rd_state}];
+  // Read the bit at (rd_time, rd_state) as AND-OR with one-hot selects:
+  // per row, AND the S latches with the decoded state and OR them; then pick
+  // the row the same way. Same function as rows[{rd_time, rd_state}], but on
+  // GF180 the 2048:1 mux tree costs ~26 um2 per stored bit and this ~15.
+  wire [S-1:0] st_oh = S'(1) << rd_state;
+  wire [D-1:0] t_oh  = D'(1) << rd_time;
+  wire [D-1:0] row_out;
+
+  genvar rr;
+  generate
+    for (rr = 0; rr < D; rr = rr + 1) begin : g_rd
+      assign row_out[rr] = |(rows[rr*S +: S] & st_oh);
+    end
+  endgenerate
+
+  assign surv_bit = |(row_out & t_oh);
 
 endmodule
 
