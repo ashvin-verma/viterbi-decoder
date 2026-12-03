@@ -18,10 +18,12 @@
 // Three ways to build a bit, all with the same contents after a write:
 //   * default: a transparent latch (latq_1 on GF180, 43.9 um2; LDCE on the
 //     FPGA). clr_strobe is unused.
-//   * VITERBI_MUXLATCH (GF180): a mux2_1 with its output fed back to input 0,
-//     28.5 um2. Inside the cell that is two clocked inverters on one node and
+//   * VITERBI_MUXLATCH (GF180): a mux2_2 with its output fed back to input 0,
+//     32.9 um2. Inside the cell that is two clocked inverters on one node and
 //     an output inverter, i.e. a static latch that is transparent while S is
-//     high. Written like the library latch; clr_strobe is unused.
+//     high. Written like the library latch; clr_strobe is unused. (mux2_1 is
+//     the same circuit with smaller transistors, 28.5 um2, but the PDK keeps
+//     it out of place and route: drc_exclude.cells.)
 //   * VITERBI_SRLATCH (GF180): a set-reset latch out of nand2_1 + oai21_1,
 //     28.5 um2. A row is written in two steps: clr_strobe presets it, then
 //     wr_strobe pulls down the bits whose data is 0.
@@ -86,7 +88,7 @@ module survivor_latch #(
       wire [S-1:0] q;
       genvar b;
       for (b = 0; b < S; b = b + 1) begin : g_bit
-        gf180mcu_fd_sc_mcu7t5v0__mux2_1 u_l (.I0(q[b]), .I1(surv_row[b]), .S(en), .Z(q[b]));
+        gf180mcu_fd_sc_mcu7t5v0__mux2_2 u_l (.I0(q[b]), .I1(surv_row[b]), .S(en), .Z(q[b]));
       end
 `else
       wire en = wr_strobe & row_sel[r];

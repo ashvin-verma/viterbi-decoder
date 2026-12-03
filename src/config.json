@@ -67,11 +67,12 @@
   "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 0,
 
   "//": "pm_shift.v: clock-gate the path-metric banks with the GF180 ICG cell.",
-  "//": "survivor_latch.v: the survivor rows are latq_1 cells (43.9 um2 a bit), the library's own",
-  "//": "latch. Adding VITERBI_MUXLATCH builds each bit from a mux2_1 with feedback instead (28.5 um2,",
-  "//": "72% utilization instead of 82% and easier routing, but mux2_1 is in the PDK's drc_exclude.cells",
-  "//": "and the timer sees a loop, not a latch); VITERBI_SRLATCH from nand2 + oai21 (28.5 um2, routes badly).",
-  "VERILOG_DEFINES": ["VITERBI_ICG"],
+  "//": "survivor_latch.v: VITERBI_MUXLATCH builds each survivor bit from a mux2_2 with its output",
+  "//": "fed back (32.9 um2) instead of the library latch latq_1 (43.9 um2): 18k um2 less over the",
+  "//": "26 rows, which is what lets the CCSDS transmitter share the 2x2 tile. The timer sees a loop,",
+  "//": "not a latch, in each bit; the write timing is by construction (see survivor_latch.v).",
+  "//": "(mux2_1, 28.5 um2, is in the PDK's drc_exclude.cells; VITERBI_SRLATCH, nand2 + oai21, routes badly.)",
+  "VERILOG_DEFINES": ["VITERBI_ICG", "VITERBI_MUXLATCH"],
 
   "//": "Area-oriented ABC script; setup has ample slack at 70 ns.",
   "SYNTH_STRATEGY": "AREA 2",

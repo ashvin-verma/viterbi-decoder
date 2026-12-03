@@ -17,6 +17,6 @@ endmodule
 // Same three product terms as the PDK model: the I0 & I1 term keeps Z steady
 // when S changes with both inputs equal, which is what lets the cell hold its
 // own output (Z wired back to I0).
-module gf180mcu_fd_sc_mcu7t5v0__mux2_1 (input wire I0, input wire I1, input wire S, output wire Z);
+module gf180mcu_fd_sc_mcu7t5v0__mux2_2 (input wire I0, input wire I1, input wire S, output wire Z);
   assign Z = (I0 & I1) | (~S & I0) | (S & I1);
 endmodule
