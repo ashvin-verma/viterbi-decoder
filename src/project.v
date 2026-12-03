@@ -7,7 +7,7 @@
 
 module tt_um_ashvin_viterbi #(
     parameter K = 7,
-    parameter D_TB = 32,
+    parameter D_TB = 20,
     parameter RATE = 2,
     parameter G0_OCT = 'o171,
     parameter G1_OCT = 'o133,
