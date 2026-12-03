@@ -19,7 +19,7 @@ M = K - 1
 _K_DEFAULTS = {
     3: {"D": 12, "G0": 0o7,   "G1": 0o5},
     5: {"D": 24, "G0": 0o23,  "G1": 0o35},
-    7: {"D": 32, "G0": 0o171, "G1": 0o133},
+    7: {"D": 24, "G0": 0o171, "G1": 0o133},
 }
 _kd = _K_DEFAULTS.get(K, {})
 D = int(os.environ.get("TB_D", str(_kd.get("D", 5 * (K - 1)))))
