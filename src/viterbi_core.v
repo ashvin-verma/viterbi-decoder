@@ -3,7 +3,7 @@
 module tt_um_viterbi_core #(
     parameter int K       = 5,
     parameter int D       = 24,
-    parameter int Wm      = 6,     // modulo path metrics (see acs_core)
+    parameter int Wm      = 5,     // modulo path metrics: 2^(Wm-1) > RATE*K (see acs_core)
     parameter int RATE    = 2,
     parameter int G0_OCT  = 'o23,   // default (23,35) for K=5
     parameter int G1_OCT  = 'o35,
@@ -223,23 +223,33 @@ module tt_um_viterbi_core #(
         .rx_sym(rx_sym_q), .exp_sym0(exp0), .exp_sym1(exp1), .bm0(bm0), .bm1(bm1)
     );
 
-    // INIT_OTHER stands in for "infinity". It must exceed the largest metric
-    // the true path can reach before every state has a real path (RATE*M for
-    // hard decisions), and INIT_OTHER + RATE*M must stay below 2^(Wm-1) for
-    // the modulo compares. With INIT_OTHER = 2^(Wm-2) both reduce to
-    // 2^(Wm-2) > RATE*M. K=7 rate 1/2: Wm=6 (16 > 12); rate 1/3: Wm=7.
+    // Start-up. The encoder starts in state 0, so for the first M symbols only
+    // predecessor p0 = j>>1 can lie on a path from state 0: p1 has its top bit
+    // set, and no such state is reachable before symbol M. Those M sweeps
+    // take p0 unconditionally (the first one reading state 0 as 0). After
+    // them every state holds the metric of its one path from state 0, exactly
+    // what a decoder starting with infinite metrics on states 1..S-1 holds,
+    // and the modulo compares take over with the spread already within
+    // RATE*M. No "infinity" has to fit in the metric width.
+    //
+    // INIT_OTHER only marks the not-yet-reachable states on the debug taps
+    // (they are never selected, and no traceback runs before they are gone);
+    // with one bit more than the minimum Wm it also stays inside the compare
+    // window, so dbg_best is right from the first symbol (see project.v).
     localparam logic [Wm-1:0] INIT_OTHER = Wm'(1 << (Wm-2));
     generate
-        if ((1 << (Wm-2)) <= RATE * M) begin : g_wm_too_small
-            initial $fatal(1, "viterbi_core: Wm=%0d too small for K=%0d RATE=%0d (need 2^(Wm-2) > RATE*(K-1))", Wm, K, RATE);
+        if ((1 << (Wm-1)) <= RATE * K) begin : g_wm_too_small
+            initial $fatal(1, "viterbi_core: Wm=%0d too small for K=%0d RATE=%0d (need 2^(Wm-1) > RATE*K)", Wm, K, RATE);
         end
     endgenerate
+    wire starting = !tb_warmed_up && (warm_cnt < WARM_W'(M));
     wire [Wm-1:0] pm0_n = first_sweep ? ((p0 == '0) ? '0 : INIT_OTHER) : pm0;
     wire [Wm-1:0] pm1_n = first_sweep ? INIT_OTHER : pm1;
 
-    // Add-Compare-Select (saturating adds inside)
+    // Add-Compare-Select (modulo metrics)
     acs_core #(.Wm(Wm), .Wb(Wb)) u_acs (
-        .pm0(pm0_n), .pm1(pm1_n), .bm0(bm0), .bm1(bm1), .pm_out(pm_out), .surv(surv_sel)
+        .pm0(pm0_n), .pm1(pm1_n), .bm0(bm0), .bm1(bm1), .force0(starting),
+        .pm_out(pm_out), .surv(surv_sel)
     );
 
     // Path metrics: two shift-register banks (see pm_shift for the ordering)
