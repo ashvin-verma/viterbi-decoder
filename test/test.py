@@ -1417,13 +1417,17 @@ async def test_commpy_heavy_noise(dut):
     implementations, so they are not compared bit for bit: the DUT must make
     no more errors than commpy (plus a small allowance) and agree with it on
     nearly every bit.
+
+    16 frames (3200 bits): with 4, one bad frame at D=24 gave DUT 13 vs
+    commpy 7 and failed, while 40 frames came out exactly even (103 vs 103).
+    HEAVY_FRAMES overrides the count.
     """
     clock = Clock(dut.clk, 10, unit="ns")
     cocotb.start_soon(clock.start())
 
     p = 0.07
     N = 200
-    frames = 4
+    frames = int(os.environ.get("HEAVY_FRAMES", "16"))
     dut_err = cp_err = disagree = 0
     for frame in range(frames):
         await _reset(dut)
