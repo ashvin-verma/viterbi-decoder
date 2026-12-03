@@ -40,6 +40,7 @@ module tb_acs_core;
     .pm1(pm1),
     .bm0(bm0),
     .bm1(bm1),
+    .force0(1'b0),
     .pm_out(pm_out),
     .surv(surv)
   );

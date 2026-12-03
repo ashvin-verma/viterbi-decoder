@@ -58,16 +58,24 @@ module tt_um_ashvin_viterbi #(
   logic        dec_bit_i;
   logic        force_state0_i;
 
-  // Smallest modulo metric width with 2^(Wm-2) > RATE*(K-1) (see viterbi_core)
+  // Smallest modulo metric width with 2^(Wm-1) > RATE*K (see acs_core)
   function automatic integer min_wm(input integer k, input integer rate);
     integer w;
     begin
-      min_wm = 3;
-      for (w = 3; w < 16; w = w + 1)
-        if ((1 << (w - 2)) <= rate * (k - 1)) min_wm = w + 1;
+      min_wm = 2;
+      for (w = 2; w < 16; w = w + 1)
+        if ((1 << (w - 1)) <= rate * k) min_wm = w + 1;
     end
   endfunction
+`ifdef VITERBI_DBG
+  // One bit more with the debug taps: the start-up marker metric of states
+  // not yet reachable then stays inside the compare window, so the captured
+  // trellis shows them apart from real paths and dbg_best is right from the
+  // first symbol. Decoded bits do not depend on it.
+  localparam integer WM = min_wm(K, RATE) + 1;
+`else
   localparam integer WM = min_wm(K, RATE);
+`endif
 
 `ifdef VITERBI_DBG
   wire [WM-1:0] dbg_pm_core;

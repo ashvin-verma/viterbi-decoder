@@ -3,7 +3,7 @@
 module tt_um_viterbi_core #(
     parameter int K       = 5,
     parameter int D       = 24,
-    parameter int Wm      = 6,     // modulo path metrics (see acs_core)
+    parameter int Wm      = 5,     // modulo path metrics: 2^(Wm-1) > RATE*K (see acs_core)
     parameter int RATE    = 2,
     parameter int G0_OCT  = 'o23,   // default (23,35) for K=5
     parameter int G1_OCT  = 'o35,
@@ -41,8 +41,14 @@ module tt_um_viterbi_core #(
     localparam int M            = (K>1)?(K-1):1;
     localparam int S            = 1 << M;
     localparam int Wb           = $clog2(RATE + 1);        // hard-decision BM width
-    localparam int TIME_W       = (D>1) ? $clog2(D) : 1;   // circular index width
-    localparam int WARM_W       = TIME_W + 1;
+    // Survivor rows stored. The decision read from the row of symbol t names
+    // the bit that left the state there, i.e. the input bit of symbol t-M. So
+    // the decoded bit D-1 symbols behind the newest symbol is read from the
+    // row of symbol t-(D-1)+M, and no older row is needed: tracing on through
+    // M more rows would only shift that bit down to the LSB of the state.
+    localparam int ROWS         = D - M;
+    localparam int TIME_W       = (ROWS>1) ? $clog2(ROWS) : 1;   // circular index width
+    localparam int WARM_W       = ((D>1) ? $clog2(D) : 1) + 1;
 
     typedef enum logic [2:0] { ST_IDLE, ST_INIT, ST_SWEEP, ST_COMMIT, ST_WRITE } fsm_e;
     fsm_e state, state_n;
@@ -75,14 +81,14 @@ module tt_um_viterbi_core #(
     // Path-metric / survivor storage control
     logic                  pm_wr_en, pm_rd_shift, swap_banks;
     logic                  first_sweep;     // metrics not yet initialized
+    logic                  surv_clr_strobe; // latch-array row preset, during COMMIT
     logic                  surv_wr_strobe;  // latch-array write, the cycle after COMMIT
     logic                  best_vld;
     logic [TIME_W-1:0]     surv_wr_ptr;
 
     // Traceback interface
     logic                  tb_busy, tb_start;
-    logic [TIME_W-1:0]     tb_start_time;
-    logic [M-1:0]          tb_start_state;
+    logic                  force_q;         // force_state0, one cycle late
     logic [TIME_W-1:0]     tb_time;
     logic [M-1:0]          tb_state;
     logic                  tb_surv_bit;
@@ -139,9 +145,16 @@ module tt_um_viterbi_core #(
         if (state==ST_SWEEP) surv_row <= {surv_sel, surv_row[S-1:1]};
     end
 
+    // Survivor write strobes, each one whole cycle, straight from flops: the
+    // row is preset during COMMIT and written during WRITE (see survivor_latch).
     always_ff @(posedge clk or posedge rst) begin
-        if (rst) surv_wr_strobe <= 1'b0;
-        else     surv_wr_strobe <= (state == ST_COMMIT);
+        if (rst) begin
+            surv_clr_strobe <= 1'b0;
+            surv_wr_strobe  <= 1'b0;
+        end else begin
+            surv_clr_strobe <= (state == ST_SWEEP) && last_idx;
+            surv_wr_strobe  <= (state == ST_COMMIT);
+        end
     end
 
     // ACS output register: breaks the sweep critical path (bank read -> ACS ->
@@ -209,23 +222,33 @@ module tt_um_viterbi_core #(
         .rx_sym(rx_sym_q), .exp_sym0(exp0), .exp_sym1(exp1), .bm0(bm0), .bm1(bm1)
     );
 
-    // INIT_OTHER stands in for "infinity". It must exceed the largest metric
-    // the true path can reach before every state has a real path (RATE*M for
-    // hard decisions), and INIT_OTHER + RATE*M must stay below 2^(Wm-1) for
-    // the modulo compares. With INIT_OTHER = 2^(Wm-2) both reduce to
-    // 2^(Wm-2) > RATE*M. K=7 rate 1/2: Wm=6 (16 > 12); rate 1/3: Wm=7.
+    // Start-up. The encoder starts in state 0, so for the first M symbols only
+    // predecessor p0 = j>>1 can lie on a path from state 0: p1 has its top bit
+    // set, and no such state is reachable before symbol M. Those M sweeps
+    // take p0 unconditionally (the first one reading state 0 as 0). After
+    // them every state holds the metric of its one path from state 0, exactly
+    // what a decoder starting with infinite metrics on states 1..S-1 holds,
+    // and the modulo compares take over with the spread already within
+    // RATE*M. No "infinity" has to fit in the metric width.
+    //
+    // INIT_OTHER only marks the not-yet-reachable states on the debug taps
+    // (they are never selected, and no traceback runs before they are gone);
+    // with one bit more than the minimum Wm it also stays inside the compare
+    // window, so dbg_best is right from the first symbol (see project.v).
     localparam logic [Wm-1:0] INIT_OTHER = Wm'(1 << (Wm-2));
     generate
-        if ((1 << (Wm-2)) <= RATE * M) begin : g_wm_too_small
-            initial $fatal(1, "viterbi_core: Wm=%0d too small for K=%0d RATE=%0d (need 2^(Wm-2) > RATE*(K-1))", Wm, K, RATE);
+        if ((1 << (Wm-1)) <= RATE * K) begin : g_wm_too_small
+            initial $fatal(1, "viterbi_core: Wm=%0d too small for K=%0d RATE=%0d (need 2^(Wm-1) > RATE*K)", Wm, K, RATE);
         end
     endgenerate
+    wire starting = !tb_warmed_up && (warm_cnt < WARM_W'(M));
     wire [Wm-1:0] pm0_n = first_sweep ? ((p0 == '0) ? '0 : INIT_OTHER) : pm0;
     wire [Wm-1:0] pm1_n = first_sweep ? INIT_OTHER : pm1;
 
-    // Add-Compare-Select (saturating adds inside)
+    // Add-Compare-Select (modulo metrics)
     acs_core #(.Wm(Wm), .Wb(Wb)) u_acs (
-        .pm0(pm0_n), .pm1(pm1_n), .bm0(bm0), .bm1(bm1), .pm_out(pm_out), .surv(surv_sel)
+        .pm0(pm0_n), .pm1(pm1_n), .bm0(bm0), .bm1(bm1), .force0(starting),
+        .pm_out(pm_out), .surv(surv_sel)
     );
 
     // Path metrics: two shift-register banks (see pm_shift for the ordering)
@@ -240,17 +263,18 @@ module tt_um_viterbi_core #(
     // Survivors: latch array, one row per symbol. The row pointer advances when
     // the next symbol is accepted, so during COMMIT and WRITE it still names the
     // row being written (which is also where traceback starts).
-    survivor_latch #(.K(K), .D(D)) u_surv (
+    survivor_latch #(.K(K), .D(ROWS)) u_surv (
         .clk(clk), .rst(rst),
         .advance(accept_sym),
-        .wr_strobe(surv_wr_strobe), .surv_row(surv_row),
+        .clr_strobe(surv_clr_strobe), .wr_strobe(surv_wr_strobe), .surv_row(surv_row),
         .wr_ptr(surv_wr_ptr),
         .rd_time(tb_time), .rd_state(tb_state), .surv_bit(tb_surv_bit)
     );
 
     // Warm-up counting and TB start generation
-    // We want TB to start on the *first* commit where the buffer already holds D rows.
-    // So: if (warm_cnt == D-1) on this commit, we can start now (decision depth = D-1).
+    // TB starts on the first commit that has D symbols behind it (decision
+    // depth D-1), i.e. when warm_cnt == D-1 on this commit; the ROWS newest
+    // rows it reads are all written by then.
     wire this_commit = (state == ST_COMMIT);
     wire [WARM_W-1:0] warm_cnt_next = warm_cnt + WARM_W'(this_commit);
 
@@ -265,38 +289,34 @@ module tt_um_viterbi_core #(
         end
     end
 
-    // Start TB immediately on commit once warmed, otherwise wait until warmed
-    // Traceback starts from the best state at time t, i.e. the argmin of the
-    // sweep that is committing now. (This used to read a register that was
-    // latched on this same COMMIT edge, so every traceback started from the
-    // previous symbol's best state; invisible without noise, real errors with.)
-    wire [M-1:0] s_end_mux = force_state0 ? '0 : best_state_f[M-1:0];
-
+    // Start TB on commit once warmed. tb_start is high during WRITE, and the
+    // traceback loads its start point at the end of that cycle:
+    //   * the row being written (the row pointer does not move before the
+    //     next symbol is accepted, which waits for the traceback),
+    //   * the best state at time t, the argmin of the sweep that has just
+    //     committed: best_state takes its last candidate on the COMMIT edge
+    //     and holds it until the next sweep. (Not the previous symbol's best
+    //     state: invisible without noise, real errors with.)
+    // force_state0 counts if it is high in COMMIT or in WRITE.
     always_ff @(posedge clk or posedge rst) begin
         if (rst) begin
-            tb_start       <= 1'b0;
-            tb_start_time  <= '0;
-            tb_start_state <= '0;
+            tb_start <= 1'b0;
+            force_q  <= 1'b0;
         end else begin
-            tb_start <= 1'b0;  // default
-            if (state == ST_COMMIT) begin
-                if (tb_warmed_up || (warm_cnt == WARM_W'(D>0?D-1:0))) begin
-                    tb_start       <= 1'b1;
-                    tb_start_state <= s_end_mux;
-                    // row being written now (latched during ST_WRITE, before TB reads it)
-                    tb_start_time  <= surv_wr_ptr;
-                end
-            end
+            tb_start <= (state == ST_COMMIT) &&
+                        (tb_warmed_up || (warm_cnt == WARM_W'(D>0?D-1:0)));
+            force_q  <= force_state0;
         end
     end
 
-    // Traceback burst: exactly D steps; emit oldest bit (decision depth = D-1)
-    traceback_v2 #(.K(K), .D(D)) u_tb (
+    // Traceback burst: ROWS steps; the decision read from the oldest row is
+    // the decoded bit (decision depth = D-1)
+    traceback_v2 #(.K(K), .D(ROWS)) u_tb (
         .clk(clk), .rst(rst),
         .start(tb_start),
-        .start_time(tb_start_time),
-        .start_state(tb_start_state),
-        .force_state0(force_state0),
+        .start_time(surv_wr_ptr),
+        .start_state(best_state[M-1:0]),
+        .force_state0(force_state0 | force_q),
         .tb_time(tb_time),
         .tb_state(tb_state),
         .tb_surv_bit(tb_surv_bit),
