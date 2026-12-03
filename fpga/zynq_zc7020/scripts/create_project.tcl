@@ -42,6 +42,7 @@ add_files -norecurse [list \
     "$rtl_src/bit_packer_8x.v"       \
     "$rtl_src/ham2.v"                \
     "$rtl_src/ham3.v"                \
+    "$rtl_src/ccsds_tx.v"            \
 ]
 
 # -------------------------------------------------------------------------
