@@ -66,9 +66,9 @@
   "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 0,
 
   "//": "pm_shift.v: clock-gate the path-metric banks with the GF180 ICG cell.",
-  "//": "survivor_latch.v: add VITERBI_SRLATCH for set-reset latches from nand2 + oai21",
-  "//": "(28.5 um2 a bit); without it the rows are latq_1 cells (43.9 um2 a bit).",
-  "VERILOG_DEFINES": ["VITERBI_ICG"],
+  "//": "survivor_latch.v: VITERBI_SRLATCH makes the rows set-reset latches from nand2 + oai21",
+  "//": "(28.5 um2 a bit); without it they are latq_1 cells (43.9 um2 a bit).",
+  "VERILOG_DEFINES": ["VITERBI_ICG", "VITERBI_SRLATCH"],
 
   "//": "Area-oriented ABC script; setup has ample slack at 70 ns.",
   "SYNTH_STRATEGY": "AREA 2",
