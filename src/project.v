@@ -42,7 +42,10 @@ module tt_um_ashvin_viterbi #(
   // ---------------------------------------------------------------
   wire mode = ui_in[7];
 
-  // ui_in[6] = 1 selects the CCSDS transmitter (ccsds_tx); the decoder is idle.
+  // ui_in[6] = 1 selects the CCSDS transmitter (ccsds_tx). The decoder is held
+  // in reset meanwhile: on the K=7 build the transmitter keeps its Reed-Solomon
+  // parity in one of the decoder's path-metric banks (pm_shift), so a decode
+  // does not carry on across transmit mode; it starts afresh, as after rst_n.
   wire tx = ui_in[6];
 
   // Reset (active-high for internal modules)
@@ -82,6 +85,13 @@ module tt_um_ashvin_viterbi #(
   assign dbg_pm = 8'(dbg_pm_core);  // modulo metrics, zero-extended
 `endif
 
+  // RS parity chain between ccsds_tx and the bank that holds it. The bank is
+  // big enough at K=7 (64 states); smaller builds keep the chain in ccsds_tx.
+  localparam TX_PAR = (K == 7) && (WM >= 4);
+  wire        tx_par_shift, tx_par_fresh;
+  wire [31:0] tx_par_tap;
+  wire [7:0]  tx_par_top;
+
   // ---------------------------------------------------------------
   // Viterbi core instance (shared by both modes)
   // ---------------------------------------------------------------
@@ -93,16 +103,22 @@ module tt_um_ashvin_viterbi #(
     .RATE(RATE),
     .G0_OCT(G0_OCT),
     .G1_OCT(G1_OCT),
-    .G2_OCT(G2_OCT)
+    .G2_OCT(G2_OCT),
+    .TX_PAR(TX_PAR)
   ) viterbi_core_inst (
     .clk           (clk),
-    .rst           (rst_i),
+    .rst           (rst_i | tx),
     .rx_sym_valid  (rx_sym_valid_i),
     .rx_sym_ready  (rx_sym_ready_i),
     .rx_sym        (rx_sym_i),
     .dec_bit_valid (dec_bit_valid_i),
     .dec_bit       (dec_bit_i),
-    .force_state0  (force_state0_i)
+    .force_state0  (force_state0_i),
+    .tx_mode       (tx),
+    .par_shift     (tx_par_shift),
+    .par_fresh     (tx_par_fresh),
+    .par_tap       (tx_par_tap),
+    .par_top       (tx_par_top)
 `ifdef VITERBI_DBG
     , .dbg_sweep (dbg_sweep), .dbg_idx (dbg_idx), .dbg_pm (dbg_pm_core)
     , .dbg_surv  (dbg_surv),  .dbg_commit (dbg_commit), .dbg_best (dbg_best)
@@ -227,7 +243,7 @@ module tt_um_ashvin_viterbi #(
   wire       tx_in_ready, tx_out_valid, tx_out_first, tx_out_single;
   wire [1:0] tx_out_sym;
 
-  ccsds_tx ccsds_tx_inst (
+  ccsds_tx #(.EXT_PAR(TX_PAR)) ccsds_tx_inst (
     .clk         (clk),
     .rst         (rst_i | ~tx),
     .rand_en     (ui_in[2]),
@@ -242,7 +258,11 @@ module tt_um_ashvin_viterbi #(
     .out_sym     (tx_out_sym),
     .out_first   (tx_out_first),
     .out_single  (tx_out_single),
-    .out_ready   (ui_in[4])
+    .out_ready   (ui_in[4]),
+    .par_shift   (tx_par_shift),
+    .par_fresh   (tx_par_fresh),
+    .par_tap     (tx_par_tap),
+    .par_top     (tx_par_top)
   );
 
   assign uo_out[0] = tx ? tx_in_ready    : mode ? unp_in_ready  : dec_bit_valid_i;

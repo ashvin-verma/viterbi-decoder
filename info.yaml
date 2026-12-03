@@ -43,7 +43,7 @@ pinout:
   ui[3]: "force_state0 (decoder) / RS(255,223) enable (TX)"
   ui[4]: "M1:read_ack / TX:sym_ready"
   ui[5]: "M1:read_en (uio drives output byte) / TX: conv bypass"
-  ui[6]: "TX: CCSDS transmitter on (decoder idle)"
+  ui[6]: "TX: CCSDS transmitter on (decoder held in reset)"
   ui[7]: "mode_sel (0=raw, 1=byte batch)"
 
   # Outputs

@@ -12,7 +12,10 @@ module tt_um_viterbi_core #(
     // Used instead of G0/G1/G2_OCT when non-zero (see expected_bits).
     parameter logic [8*32-1:0] G_OCT_VEC = '0,
     // Unused: modulo metrics never overflow. Kept so old instantiations build.
-    parameter int NORM    = 0
+    parameter int NORM    = 0,
+    // 1: one path-metric bank doubles as the CCSDS transmitter's RS parity
+    // register while rst holds the decoder (par_* ports; see pm_shift).
+    parameter bit TX_PAR  = 1'b0
 )(
     input  wire         clk,
     input  wire         rst,
@@ -35,7 +38,16 @@ module tt_um_viterbi_core #(
     output wire [Wm-1:0] dbg_pm,        // new path metric for dbg_idx
     output wire         dbg_surv,       // survivor decision (0=pred p0, 1=p1)
     output wire         dbg_commit,     // end of one trellis step
-    output wire [K-2:0] dbg_best        // best (min-metric) state, valid at commit
+    output wire [K-2:0] dbg_best,       // best (min-metric) state, valid at commit
+
+    // Transmitter's RS parity chain in the path-metric flops (TX_PAR only;
+    // unconnected otherwise). tx_mode must come with rst high, and par_tap and
+    // par_fresh must be 0 whenever the decoder runs.
+    input  wire         tx_mode,
+    input  wire         par_shift,
+    input  wire         par_fresh,
+    input  wire [31:0]  par_tap,
+    output wire [7:0]   par_top
 );
 
     localparam int M            = (K>1)?(K-1):1;
@@ -252,12 +264,14 @@ module tt_um_viterbi_core #(
     );
 
     // Path metrics: two shift-register banks (see pm_shift for the ordering)
-    pm_shift #(.K(K), .Wm(Wm)) u_pm (
+    pm_shift #(.K(K), .Wm(Wm), .TX_PAR(TX_PAR)) u_pm (
         .clk(clk), .rst(rst),
         .rd_shift(pm_rd_shift),
         .wr_en(pm_wr_en), .wr_pm(pm_q),
         .swap_banks(swap_banks),
-        .rd_pm0(pm0), .rd_pm1(pm1)
+        .rd_pm0(pm0), .rd_pm1(pm1),
+        .tx_mode(tx_mode), .tx_shift(par_shift), .tx_fresh(par_fresh),
+        .tx_tap(par_tap), .tx_top(par_top)
     );
 
     // Survivors: latch array, one row per symbol. The row pointer advances when
