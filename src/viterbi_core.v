@@ -88,8 +88,7 @@ module tt_um_viterbi_core #(
 
     // Traceback interface
     logic                  tb_busy, tb_start;
-    logic [TIME_W-1:0]     tb_start_time;
-    logic [M-1:0]          tb_start_state;
+    logic                  force_q;         // force_state0, one cycle late
     logic [TIME_W-1:0]     tb_time;
     logic [M-1:0]          tb_state;
     logic                  tb_surv_bit;
@@ -290,28 +289,23 @@ module tt_um_viterbi_core #(
         end
     end
 
-    // Start TB immediately on commit once warmed, otherwise wait until warmed
-    // Traceback starts from the best state at time t, i.e. the argmin of the
-    // sweep that is committing now. (This used to read a register that was
-    // latched on this same COMMIT edge, so every traceback started from the
-    // previous symbol's best state; invisible without noise, real errors with.)
-    wire [M-1:0] s_end_mux = force_state0 ? '0 : best_state_f[M-1:0];
-
+    // Start TB on commit once warmed. tb_start is high during WRITE, and the
+    // traceback loads its start point at the end of that cycle:
+    //   * the row being written (the row pointer does not move before the
+    //     next symbol is accepted, which waits for the traceback),
+    //   * the best state at time t, the argmin of the sweep that has just
+    //     committed: best_state takes its last candidate on the COMMIT edge
+    //     and holds it until the next sweep. (Not the previous symbol's best
+    //     state: invisible without noise, real errors with.)
+    // force_state0 counts if it is high in COMMIT or in WRITE.
     always_ff @(posedge clk or posedge rst) begin
         if (rst) begin
-            tb_start       <= 1'b0;
-            tb_start_time  <= '0;
-            tb_start_state <= '0;
+            tb_start <= 1'b0;
+            force_q  <= 1'b0;
         end else begin
-            tb_start <= 1'b0;  // default
-            if (state == ST_COMMIT) begin
-                if (tb_warmed_up || (warm_cnt == WARM_W'(D>0?D-1:0))) begin
-                    tb_start       <= 1'b1;
-                    tb_start_state <= s_end_mux;
-                    // row being written now (latched during ST_WRITE, before TB reads it)
-                    tb_start_time  <= surv_wr_ptr;
-                end
-            end
+            tb_start <= (state == ST_COMMIT) &&
+                        (tb_warmed_up || (warm_cnt == WARM_W'(D>0?D-1:0)));
+            force_q  <= force_state0;
         end
     end
 
@@ -320,9 +314,9 @@ module tt_um_viterbi_core #(
     traceback_v2 #(.K(K), .D(ROWS)) u_tb (
         .clk(clk), .rst(rst),
         .start(tb_start),
-        .start_time(tb_start_time),
-        .start_state(tb_start_state),
-        .force_state0(force_state0),
+        .start_time(surv_wr_ptr),
+        .start_state(best_state[M-1:0]),
+        .force_state0(force_state0 | force_q),
         .tb_time(tb_time),
         .tb_state(tb_state),
         .tb_surv_bit(tb_surv_bit),

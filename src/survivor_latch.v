@@ -6,10 +6,14 @@
 // are made safe without timing analysis on the latch enables:
 //   * clr_strobe and wr_strobe come straight from flops and are each high for
 //     one whole cycle (clr_strobe in the cycle before wr_strobe).
-//   * The row select is a one-hot ring (one flop per row), so each row's
-//     enable is a single gate on two flop outputs: no decoder glitches.
-//   * The core keeps surv_row and the ring stable for at least one cycle
-//     before the strobes rise and after they fall.
+//   * The row select is the decoded row pointer, and each row's enable is one
+//     gate on a strobe and its select. The core moves the pointer only when
+//     it accepts a symbol, at least a cycle after wr_strobe has fallen and a
+//     whole sweep before clr_strobe rises: the decode is settled whenever a
+//     strobe is high or changing, and while the decode is changing both
+//     strobes are low, which holds every enable off whatever the decode does.
+//   * The core keeps surv_row stable for at least one cycle before the
+//     strobes rise and after they fall.
 //
 // VITERBI_SRLATCH (GF180 ASIC build) makes each bit a set-reset latch out of
 // two gates instead of a library D latch: 28.5 um2 (nand2 + oai21) against
@@ -35,17 +39,12 @@ module survivor_latch #(
     output wire              surv_bit
 );
 
-  logic [D-1:0] row_sel;  // one-hot copy of wr_ptr
-
   always_ff @(posedge clk) begin
-    if (rst) begin
-      wr_ptr  <= '0;
-      row_sel <= D'(1);
-    end else if (advance) begin
-      wr_ptr  <= (wr_ptr == TIME_W'(D - 1)) ? '0 : wr_ptr + 1'b1;
-      row_sel <= {row_sel[D-2:0], row_sel[D-1]};
-    end
+    if (rst)          wr_ptr <= '0;
+    else if (advance) wr_ptr <= (wr_ptr == TIME_W'(D - 1)) ? '0 : wr_ptr + 1'b1;
   end
+
+  wire [D-1:0] row_sel = D'(1) << wr_ptr;
 
   // Row r occupies bits [r*S +: S]; since S is a power of two, the bit for
   // (time, state) sits at index {time, state}.
