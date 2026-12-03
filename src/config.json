@@ -44,6 +44,15 @@
   "DEFAULT_CORNER": "max_ss_125C_3v00",
   "RUN_POST_GRT_RESIZER_TIMING": true,
 
+  "//": "repair_design buffered 253 high-fanout nets (survivor read-mux selects,",
+  "//": "latch row enables) with ~3k buffers (47k um2, 13% of the design) at",
+  "//": "fanout 10 / slew margin 20%, and signoff still showed 640 slew warnings.",
+  "//": "Setup slack is >20 ns at 70 ns, so allow wider fanout and no slew margin;",
+  "//": "the capacitance margin stays.",
+  "MAX_FANOUT_CONSTRAINT": 24,
+  "DESIGN_REPAIR_MAX_SLEW_PCT": 0,
+  "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 0,
+
   "//": "pm_shift.v: clock-gate the path-metric banks with the GF180 ICG cell.",
   "VERILOG_DEFINES": ["VITERBI_ICG"],
 
