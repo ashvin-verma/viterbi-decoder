@@ -4,11 +4,18 @@
 //
 // A latch is about half the area of a flop plus its write-enable mux. Writes
 // are made safe without timing analysis on the latch enables:
-//   * wr_strobe comes straight from a flop and is high for one whole cycle.
+//   * clr_strobe and wr_strobe come straight from flops and are each high for
+//     one whole cycle (clr_strobe in the cycle before wr_strobe).
 //   * The row select is a one-hot ring (one flop per row), so each row's
-//     enable is a single AND of two flop outputs: no decoder glitches.
+//     enable is a single gate on two flop outputs: no decoder glitches.
 //   * The core keeps surv_row and the ring stable for at least one cycle
-//     before the strobe rises and after it falls.
+//     before the strobes rise and after they fall.
+//
+// VITERBI_SRLATCH (GF180 ASIC build) makes each bit a set-reset latch out of
+// two gates instead of a library D latch: 28.5 um2 (nand2 + oai21) against
+// 43.9 um2 (latq_1). A row is written in two steps: clr_strobe presets it,
+// then wr_strobe pulls down the bits whose data is 0. Without the define each
+// row is a plain transparent latch and clr_strobe is unused (FPGA build).
 module survivor_latch #(
     parameter int K = 5,
     parameter int M = K - 1,
@@ -19,6 +26,7 @@ module survivor_latch #(
     input  wire              clk,
     input  wire              rst,
     input  wire              advance,    // move to the next row (between writes)
+    input  wire              clr_strobe, // preset the current row (SR latches only)
     input  wire              wr_strobe,  // write surv_row into the current row
     input  wire [S-1:0]      surv_row,
     output logic [TIME_W-1:0] wr_ptr,    // binary index of the current row
@@ -46,11 +54,32 @@ module survivor_latch #(
   genvar r;
   generate
     for (r = 0; r < D; r = r + 1) begin : g_row
+`ifdef VITERBI_SRLATCH
+      // Per bit:  x = !((en_n | surv_row) & q)
+      //           q = !(clr_n & x)                 the stored bit
+      // Idle (clr_n = en_n = 1): x = !q, q = !x, the pair holds.
+      // clr_n low forces q = 1 (and x = 0). en_n low then raises x where
+      // surv_row is 0, which pulls q to 0; where surv_row is 1 nothing moves.
+      // A stored bit can only change while one of the two strobes is active,
+      // and surv_row is stable for the whole of both, so there is no data
+      // glitch to capture. If the strobes overlap at the hand-over edge, q
+      // stays 1 during the overlap and falls when clr_n is released.
+      wire clr_n, en_n;
+      gf180mcu_fd_sc_mcu7t5v0__nand2_1 u_clr (.A1(clr_strobe), .A2(row_sel[r]), .ZN(clr_n));
+      gf180mcu_fd_sc_mcu7t5v0__nand2_1 u_en  (.A1(wr_strobe),  .A2(row_sel[r]), .ZN(en_n));
+      wire [S-1:0] x, q;
+      genvar b;
+      for (b = 0; b < S; b = b + 1) begin : g_bit
+        gf180mcu_fd_sc_mcu7t5v0__oai21_1 u_x (.A1(en_n), .A2(surv_row[b]), .B(q[b]), .ZN(x[b]));
+        gf180mcu_fd_sc_mcu7t5v0__nand2_1 u_q (.A1(clr_n), .A2(x[b]), .ZN(q[b]));
+      end
+`else
       wire en = wr_strobe & row_sel[r];
       logic [S-1:0] q;
       always_latch begin
         if (en) q = surv_row;
       end
+`endif
       assign rows[r*S +: S] = q;
     end
   endgenerate
@@ -71,6 +100,10 @@ module survivor_latch #(
   endgenerate
 
   assign surv_bit = |(row_out & t_oh);
+
+`ifndef VITERBI_SRLATCH
+  wire _unused_clr = clr_strobe;
+`endif
 
 endmodule
 

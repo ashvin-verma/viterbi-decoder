@@ -63,11 +63,12 @@ endif
 COMPILE_ARGS 		+= -I$(SRC_DIR)
 COMPILE_ARGS 		+= -g2012
 
-# ICG=1: simulate pm_shift with the ASIC clock gates (VITERBI_ICG) and a
-# behavioral model of the GF180 ICG cell.
+# ICG=1: simulate the RTL as the ASIC builds it: pm_shift with clock gates
+# (VITERBI_ICG) and survivor_latch with set-reset latches (VITERBI_SRLATCH),
+# using behavioral models of the GF180 cells they instantiate.
 ifeq ($(ICG),1)
-COMPILE_ARGS += -DVITERBI_ICG
-VERILOG_SOURCES += $(PWD)/gf180_icg_model.v
+COMPILE_ARGS += -DVITERBI_ICG -DVITERBI_SRLATCH
+VERILOG_SOURCES += $(PWD)/gf180_icg_model.v $(PWD)/gf180_gate_model.v
 endif
 
 # Parametric K override: set TB_K=3, TB_K=5, or TB_K=7 to reconfigure the RTL

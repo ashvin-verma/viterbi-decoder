@@ -81,6 +81,7 @@ module tt_um_viterbi_core #(
     // Path-metric / survivor storage control
     logic                  pm_wr_en, pm_rd_shift, swap_banks;
     logic                  first_sweep;     // metrics not yet initialized
+    logic                  surv_clr_strobe; // latch-array row preset, during COMMIT
     logic                  surv_wr_strobe;  // latch-array write, the cycle after COMMIT
     logic                  best_vld;
     logic [TIME_W-1:0]     surv_wr_ptr;
@@ -145,9 +146,16 @@ module tt_um_viterbi_core #(
         if (state==ST_SWEEP) surv_row <= {surv_sel, surv_row[S-1:1]};
     end
 
+    // Survivor write strobes, each one whole cycle, straight from flops: the
+    // row is preset during COMMIT and written during WRITE (see survivor_latch).
     always_ff @(posedge clk or posedge rst) begin
-        if (rst) surv_wr_strobe <= 1'b0;
-        else     surv_wr_strobe <= (state == ST_COMMIT);
+        if (rst) begin
+            surv_clr_strobe <= 1'b0;
+            surv_wr_strobe  <= 1'b0;
+        end else begin
+            surv_clr_strobe <= (state == ST_SWEEP) && last_idx;
+            surv_wr_strobe  <= (state == ST_COMMIT);
+        end
     end
 
     // ACS output register: breaks the sweep critical path (bank read -> ACS ->
@@ -249,7 +257,7 @@ module tt_um_viterbi_core #(
     survivor_latch #(.K(K), .D(ROWS)) u_surv (
         .clk(clk), .rst(rst),
         .advance(accept_sym),
-        .wr_strobe(surv_wr_strobe), .surv_row(surv_row),
+        .clr_strobe(surv_clr_strobe), .wr_strobe(surv_wr_strobe), .surv_row(surv_row),
         .wr_ptr(surv_wr_ptr),
         .rd_time(tb_time), .rd_state(tb_state), .surv_bit(tb_surv_bit)
     );
