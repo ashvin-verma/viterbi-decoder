@@ -46,3 +46,50 @@ jobs:
             test/tb.vcd
             test/results.xml
             test/output/*
+
+  # The same suite on the RTL as the ASIC flow builds it: clock-gated
+  # path-metric banks and mux2 survivor rows (VITERBI_ICG, VITERBI_MUXLATCH),
+  # with the behavioral GF180 cell models in test/ (see ICG in test/Makefile).
+  test_icg:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Install iverilog
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+
+      - name: Setup python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Install Python packages
+        shell: bash
+        run: pip install -r test/requirements.txt
+
+      - name: Run tests (ICG=1)
+        run: |
+          cd test
+          make clean
+          make ICG=1 WAVES=0
+          # make returns success even if a test fails: look in results.xml (which must exist)
+          test -s results.xml
+          ! grep '<failure' results.xml
+
+      - name: Test Summary
+        uses: test-summary/action@v2.3
+        with:
+          paths: "test/results.xml"
+        if: always()
+
+      - name: upload results
+        if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-icg-results
+          path: test/results.xml
