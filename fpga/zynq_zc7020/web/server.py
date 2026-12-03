@@ -1361,13 +1361,18 @@ def api_switch_k():
     if USE_FPGA:
         bf = bit_file_for_k(new_k)
         if os.path.exists(bf):
+            global _current_fpga_k
             success, msg = fpga.program(bf)
             if not success:
+                _current_fpga_k = None   # unknown: force a reload on the next job
                 return jsonify({
                     "success": False,
                     "message": f"K switched to {new_k} but FPGA programming failed: {msg}",
                     "k": K, "mode": "FPGA",
                 })
+            # Jobs skip programming when this matches; keep it in step, or a
+            # job for the previous K would run on this bitstream.
+            _current_fpga_k = new_k
             return jsonify({
                 "success": True,
                 "message": f"Switched to K={new_k} and reprogrammed FPGA",
