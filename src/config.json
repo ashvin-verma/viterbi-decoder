@@ -20,8 +20,8 @@
   "CLOCK_PERIOD": 70,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
-  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.6,
-  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.5,
+  "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
+  "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
 
   "//": "RUN_LINTER, LINTER_INCLUDE_PDK_MODELS - Disabling the linter is not recommended!",
   "RUN_LINTER": 1,
@@ -36,8 +36,14 @@
   "EXTRA_EXCLUDED_CELLS": ["gf180mcu_fd_sc_mcu7t5v0__dly*"],
 
   "//": "Repair timing at the slow corners: nom_tt has >13 ns slack, so a tt-only",
-  "//": "resizer never sees the ss_125C violations.",
-  "RSZ_CORNERS": ["max_ss_125C_3v00", "nom_ss_125C_3v00", "min_ss_125C_3v00"],
+  "//": "resizer never sees the ss_125C violations. Hold fails at ff_n40C (the",
+  "//": "clock-gated PM banks capture ~0.6 ns late), so repair there too.",
+  "RSZ_CORNERS": ["max_ss_125C_3v00", "nom_ss_125C_3v00", "min_ss_125C_3v00",
+                  "max_ff_n40C_3v60", "nom_ff_n40C_3v60", "min_ff_n40C_3v60"],
+
+  "//": "Balance clock-tree levels across the PM-bank clock gates, so the gated",
+  "//": "banks and the flops that write them see the edge at about the same time.",
+  "CTS_BALANCE_LEVELS": true,
 
   "//": "Post-CTS repair_timing saw no violations while signoff ss_125C failed:",
   "//": "make the slow corner the default and also repair after global routing.",
@@ -56,13 +62,18 @@
   "//": "pm_shift.v: clock-gate the path-metric banks with the GF180 ICG cell.",
   "VERILOG_DEFINES": ["VITERBI_ICG"],
 
+  "//": "Area-oriented ABC script; setup has ample slack at 70 ns.",
+  "SYNTH_STRATEGY": "AREA 2",
+
   "//": "survivor_latch.v is a latch array; map Yosys latches to latq cells.",
   "SYNTH_LATCH_MAP": "dir::gf180_latch_map.v",
 
   "//": "The resizer's placement/global-route parasitic estimate is ~5 ns optimistic",
   "//": "against post-route signoff at ss_125C, so make it aim for a shorter period.",
-  "PL_RESIZER_SETUP_SLACK_MARGIN": 15,
-  "GRT_RESIZER_SETUP_SLACK_MARGIN": 15,
+  "//": "At 70 ns signoff has 16+ ns spare; 5 ns covers the estimate error without",
+  "//": "upsizing and buffering for slack nobody needs.",
+  "PL_RESIZER_SETUP_SLACK_MARGIN": 5,
+  "GRT_RESIZER_SETUP_SLACK_MARGIN": 5,
 
 
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
