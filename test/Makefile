@@ -79,7 +79,7 @@ else ifeq ($(TB_K),5)
 COMPILE_ARGS += -DTB_K_VAL=5 -DTB_D_VAL=24 -DTB_G0_VAL=19 -DTB_G1_VAL=29
 SIM_BUILD = sim_build/rtl_k5
 else ifeq ($(TB_K),7)
-COMPILE_ARGS += -DTB_K_VAL=7 -DTB_D_VAL=32 -DTB_G0_VAL=121 -DTB_G1_VAL=91
+COMPILE_ARGS += -DTB_K_VAL=7 -DTB_D_VAL=28 -DTB_G0_VAL=121 -DTB_G1_VAL=91
 SIM_BUILD = sim_build/rtl_k7
 endif
 endif
