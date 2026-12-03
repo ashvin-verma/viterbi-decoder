@@ -42,14 +42,38 @@ module tt_um_ashvin_viterbi #(
   // ---------------------------------------------------------------
   wire mode = ui_in[7];
 
-  // ui_in[6] = 1 selects the CCSDS transmitter (ccsds_tx). The decoder is held
-  // in reset meanwhile: on the K=7 build the transmitter keeps its Reed-Solomon
-  // parity in one of the decoder's path-metric banks (pm_shift), so a decode
-  // does not carry on across transmit mode; it starts afresh, as after rst_n.
+  // ui_in[6] = 1 selects the CCSDS transmitter (ccsds_tx). The receive path
+  // (decoder core, Mode 1 unpacker and packer) is held in reset meanwhile: on
+  // the K=7 build the transmitter keeps its Reed-Solomon parity in one of the
+  // decoder's path-metric banks (pm_shift), so a decode does not carry on
+  // across transmit mode; it starts afresh, as after rst_n.
   wire tx = ui_in[6];
 
   // Reset (active-high for internal modules)
   wire rst_i = ~rst_n;
+
+  // Receive-path hold for transmit mode. ui_in[6] is an ordinary pin that may
+  // change at any time, and the core's control flops have an asynchronous
+  // reset, so the hold is set by ui_in[6] at once but released by clk: rx_hold
+  // falls after the second rising clock edge that finds ui_in[6] low. That
+  // gives the core a reset release timed against clk, and the synchronously
+  // reset parts (unpacker, packer, write pointer) at least two edges of reset,
+  // also for a pulse on ui_in[6] shorter than a clock. While the hold lasts the
+  // host is shown "not ready" (rx_sym_ready, Mode 1 byte_in_ready), so it
+  // offers nothing to a receive path that would drop it.
+  //
+  // rst_n does not go through these flops, so its timing is as before. They
+  // have no reset of their own: two clocks with ui_in[6] low clear them, and
+  // until then rst_n covers for them (after power-up, if rst_n is low for
+  // less than two clocks, the receive path may stay held, and not ready, for
+  // up to two clocks more).
+  reg [1:0] rx_hold_q;
+  always @(posedge clk or posedge tx) begin
+    if (tx) rx_hold_q <= 2'b11;
+    else    rx_hold_q <= {rx_hold_q[0], 1'b0};
+  end
+  wire rx_hold = rx_hold_q[1];
+  wire rx_rst  = rst_i | rx_hold;
 
   // ---------------------------------------------------------------
   // Internal signals for Viterbi core
@@ -107,7 +131,7 @@ module tt_um_ashvin_viterbi #(
     .TX_PAR(TX_PAR)
   ) viterbi_core_inst (
     .clk           (clk),
-    .rst           (rst_i | tx),
+    .rst           (rx_rst),
     .rx_sym_valid  (rx_sym_valid_i),
     .rx_sym_ready  (rx_sym_ready_i),
     .rx_sym        (rx_sym_i),
@@ -142,7 +166,7 @@ module tt_um_ashvin_viterbi #(
     if (RATE == 3) begin : gen_unp_r3
       sym_unpacker_2x3 sym_unpacker_inst (
         .clk          (clk),
-        .rst          (rst_i),
+        .rst          (rx_rst),
         .in_valid     (unp_in_valid),
         .in_ready     (unp_in_ready),
         .in_byte      (unp_in_byte),
@@ -153,7 +177,7 @@ module tt_um_ashvin_viterbi #(
     end else begin : gen_unp_r2
       sym_unpacker_4x sym_unpacker_inst (
         .clk          (clk),
-        .rst          (rst_i),
+        .rst          (rx_rst),
         .in_valid     (unp_in_valid),
         .in_ready     (unp_in_ready),
         .in_byte      (unp_in_byte),
@@ -173,7 +197,7 @@ module tt_um_ashvin_viterbi #(
 
   bit_packer_8x bit_packer_inst (
     .clk           (clk),
-    .rst           (rst_i),
+    .rst           (rx_rst),
     .dec_bit_valid (dec_bit_valid_i),
     .dec_bit       (dec_bit_i),
     .out_valid     (pck_out_valid),
@@ -198,7 +222,12 @@ module tt_um_ashvin_viterbi #(
   //   busy = unpacker has data OR packer has not yet produced output
   //   done = packer output is valid (byte ready to read)
   // ---------------------------------------------------------------
-  wire batch_busy = ~unp_in_ready | pck_out_valid;
+  // The readies as the host sees them: low while the receive path is held
+  // (in reset, the unpacker and the core would both show "ready").
+  wire rx_sym_ready_o = rx_sym_ready_i & ~rx_hold;
+  wire unp_in_ready_o = unp_in_ready   & ~rx_hold;
+
+  wire batch_busy = ~unp_in_ready_o | pck_out_valid;
   wire batch_done = pck_out_valid;
 
   // ---------------------------------------------------------------
@@ -265,9 +294,9 @@ module tt_um_ashvin_viterbi #(
     .par_top     (tx_par_top)
   );
 
-  assign uo_out[0] = tx ? tx_in_ready    : mode ? unp_in_ready  : dec_bit_valid_i;
+  assign uo_out[0] = tx ? tx_in_ready    : mode ? unp_in_ready_o : dec_bit_valid_i;
   assign uo_out[1] = tx ? tx_out_valid   : mode ? pck_out_valid : dec_bit_i;
-  assign uo_out[2] = tx ? tx_out_sym[0]  : rx_sym_ready_i;
+  assign uo_out[2] = tx ? tx_out_sym[0]  : rx_sym_ready_o;
   assign uo_out[3] = tx ? tx_out_sym[1]  : mode ? batch_busy    : 1'b0;
   assign uo_out[4] = tx ? tx_out_first   : mode ? batch_done    : 1'b0;
   assign uo_out[5]   = tx ? tx_out_single  : 1'b0;

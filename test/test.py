@@ -1458,3 +1458,165 @@ async def test_commpy_heavy_noise(dut):
     assert cp_err > 0, "noise too light: commpy made no errors, test proves nothing"
     assert dut_err <= cp_err * 1.25 + 4, f"DUT worse than commpy: {dut_err} vs {cp_err}"
     assert disagree <= max(8, total // 20), f"DUT and commpy disagree on {disagree}/{total} bits"
+
+
+# ===========================================================================
+# Transmit mode between decodes (ui_in[6])
+# ===========================================================================
+# Raising ui_in[6] holds the whole receive path (core, Mode 1 unpacker and
+# packer) in reset, so dropping it must look like a rst_n restart. Each
+# sequence below runs twice, leaving transmit mode once with no rst_n and once
+# with a rst_n pulse after it; the decode that follows must be correct and the
+# same in both. The decoder is left mid-frame and mid-sweep when the
+# transmitter takes over, and the transmitter sends a whole Reed-Solomon frame
+# (on the K=7 chip its parity register is one of the decoder's path-metric
+# banks), every symbol of which is checked by test_ccsds.
+import test_ccsds as _tx
+
+
+async def _tx_rs_frame(dut):
+    """One RS(255,223) frame through the transmitter, entered straight out of
+    decode mode. Returns with the transmitter still on."""
+    await _tx._run(dut, [next(iter(_tx.RS_CODEWORDS))], rand_en=1, bypass=0, rs=True,
+                   reset=False)
+
+
+async def _rst_pulse(dut):
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 20 if GL_TEST else 5)
+    dut.rst_n.value = 1
+
+
+def _txrx_check(what, info, dec_tx, dec_rst):
+    n = len(info)
+    assert len(dec_tx) >= n, f"{what}: {len(dec_tx)}/{n} bits decoded after transmit mode"
+    errors = sum(dec_tx[i] != info[i] for i in range(n))
+    assert errors == 0, f"{what}: {errors}/{n} errors in the frame after transmit mode"
+    assert dec_tx == dec_rst, f"{what}: decode after transmit mode differs from decode after rst_n"
+
+
+async def _txrx_mode0(dut, use_rst):
+    global _ui_in_shadow
+    await _reset(dut)
+    rng = random.Random(4100)
+    # Frame A, abandoned part-way: the decoder is past its warm-up and in the
+    # middle of a sweep when the transmitter takes over.
+    for sym in conv_encode([rng.randint(0, 1) for _ in range(D + 8)]):
+        await _send_symbol(dut, sym)
+    await _tx_rs_frame(dut)
+
+    info = [rng.randint(0, 1) for _ in range(32)]
+    syms = conv_encode(info) + [0] * (D - 1)
+    _ui_in_shadow = 0
+    if use_rst:
+        dut.ui_in.value = 0
+        await _rst_pulse(dut)
+    # Frame B. Its first symbol is valid from the moment ui_in[6] drops (the
+    # same write) and is held until rx_sym_ready is seen at a rising edge.
+    _set_rx_sym(dut, syms[0])
+    _set_rx_sym_valid(dut, 1)
+    decoded = []
+    stop = asyncio.Event()
+    cocotb.start_soon(_collect_decoded(dut, decoded, stop))
+    ready = []
+    while not ready or not ready[-1]:
+        assert len(ready) < 50, "rx_sym_ready never came back"
+        await RisingEdge(dut.clk)
+        ready.append(_get_rx_sym_ready(dut))
+    _set_rx_sym_valid(dut, 0)
+    for sym in syms[1:]:
+        await _send_symbol(dut, sym)
+    await ClockCycles(dut.clk, (D + 50) * (10 if GL_TEST else 1))
+    stop.set()
+    await ClockCycles(dut.clk, 2)
+    return info, decoded, ready
+
+
+@cocotb.test()
+async def test_tx_excursion_mode0(dut):
+    """Mode 0: decode, a Reed-Solomon frame through the transmitter, decode
+    again with no rst_n. Same bits as with a rst_n pulse after the transmitter;
+    rx_sym_ready comes back at the third rising edge after ui_in[6] falls."""
+    _tx._clock(dut)
+    info, dec_tx, ready = await _txrx_mode0(dut, use_rst=False)
+    _, dec_rst, _ = await _txrx_mode0(dut, use_rst=True)
+    _txrx_check("Mode 0", info, dec_tx, dec_rst)
+    assert ready == [0, 0, 1], f"rx_sym_ready at the edges after ui_in[6] fell: {ready}"
+    dut._log.info(f"Mode 0 across transmit mode PASSED ({len(dec_tx)} bits, same as after rst_n)")
+
+
+def _m1_frame_with_leftover():
+    """Info-bit count of a Mode 1 frame that leaves decoded bits in the packer
+    (decoded bits = 4 * input bytes - D, not a whole number of bytes)."""
+    for n in range(16, 64):
+        nbytes = -(-(n + M) // 4) + -(-(D - 1) // 4)
+        if (4 * nbytes - D) % 8:
+            return n, (4 * nbytes - D) % 8
+    raise AssertionError("no frame length leaves a partial byte")
+
+
+async def _txrx_mode1(dut, use_rst, tx_clocks=None):
+    """tx_clocks=None: a whole RS frame through the transmitter; n: ui_in[6]
+    high for n clocks with nothing sent."""
+    global _ui_in_shadow
+    await _m1_reset(dut)
+    rng = random.Random(4200)
+    # Frame A ends with `left` decoded bits waiting in the packer for the
+    # rest of their byte ...
+    n_a, left = _m1_frame_with_leftover()
+    info_a = [rng.randint(0, 1) for _ in range(n_a)]
+    dec_a = await _m1_run_frame(dut, info_a)
+    assert dec_a[:n_a] == info_a, "Mode 1 frame before transmit mode decoded wrong"
+    await ClockCycles(dut.clk, 4 * (S + D + 20))
+    # ... and one more byte goes in, so that the unpacker still holds symbols
+    # and the core is mid-sweep when ui_in[6] rises.
+    await _m1_send_byte(dut, rng.randrange(256))
+    await ClockCycles(dut.clk, 3)
+    if tx_clocks is None:
+        await _tx_rs_frame(dut)
+    else:
+        dut.ui_in.value = _ui_in_shadow | 0x40
+        await ClockCycles(dut.clk, tx_clocks)
+    # Back to Mode 1
+    _ui_in_shadow = 0x80
+    dut.uio_in.value = 0
+    dut.ui_in.value = _ui_in_shadow
+    if use_rst:
+        await _rst_pulse(dut)
+    seen = []
+    for _ in range(3):
+        await RisingEdge(dut.clk)
+        uo = _safe_int(dut.uo_out.value)
+        seen.append((uo & 1, (uo >> 2) & 1, (uo >> 3) & 1))   # byte_in_ready, rx_sym_ready, busy
+    info = [rng.randint(0, 1) for _ in range(32)]
+    decoded = await _m1_run_frame(dut, info)
+    return info, decoded, seen, left
+
+
+# byte_in_ready, rx_sym_ready, busy at the three rising edges after ui_in[6] falls
+_M1_AFTER_TX = [(0, 0, 1), (0, 0, 1), (1, 1, 0)]
+
+
+@cocotb.test()
+async def test_tx_excursion_mode1_partial_byte(dut):
+    """Mode 1 with decoded bits left in the packer and symbols left in the
+    unpacker: a Reed-Solomon frame through the transmitter, then a frame with
+    no rst_n. Its bytes must not be shifted by what was left behind."""
+    _tx._clock(dut)
+    info, dec_tx, seen, left = await _txrx_mode1(dut, use_rst=False)
+    _, dec_rst, _, _ = await _txrx_mode1(dut, use_rst=True)
+    _txrx_check("Mode 1", info, dec_tx, dec_rst)
+    assert seen == _M1_AFTER_TX, f"byte_in_ready/rx_sym_ready/busy after ui_in[6] fell: {seen}"
+    dut._log.info(f"Mode 1 across transmit mode PASSED ({left} bits were left in the packer)")
+
+
+@cocotb.test()
+async def test_tx_pulse_mode1_leftovers(dut):
+    """The same with ui_in[6] high for a single clock: too short to drain the
+    unpacker, so its leftover symbols would reach the restarted core."""
+    _tx._clock(dut)
+    info, dec_tx, seen, left = await _txrx_mode1(dut, use_rst=False, tx_clocks=1)
+    _, dec_rst, _, _ = await _txrx_mode1(dut, use_rst=True, tx_clocks=1)
+    _txrx_check("Mode 1, one-clock pulse", info, dec_tx, dec_rst)
+    assert seen == _M1_AFTER_TX, f"byte_in_ready/rx_sym_ready/busy after ui_in[6] fell: {seen}"
+    dut._log.info(f"Mode 1 across a one-clock ui_in[6] pulse PASSED ({left} bits were left in the packer)")

@@ -116,17 +116,25 @@ def test_reference_self_check():
 # ------------------------------- driver --------------------------------
 _CLK = None
 
-async def _start(dut, rand_en, bypass, rs=False, punc=0):
+def _clock(dut):
+    """One cocotb clock per test, even across _run calls."""
     global _CLK
-    test_reference_self_check()
-    if _CLK is None or _CLK.done():      # one clock per test, even across _run calls
+    if _CLK is None or _CLK.done():
         _CLK = cocotb.start_soon(Clock(dut.clk, PERIOD_NS, unit="ns").start())
+
+
+async def _start(dut, rand_en, bypass, rs=False, punc=0, reset=True):
+    """Turn the transmitter on. reset=False: straight out of decode mode, with
+    no rst_n pulse; ui_in is left as it is until ui_in[6] goes high."""
+    test_reference_self_check()
+    _clock(dut)
     dut.ena.value = 1
     dut.uio_in.value = punc        # rate code, latched while TX is off
-    dut.ui_in.value = 0
-    dut.rst_n.value = 0
-    await ClockCycles(dut.clk, 20 if GL_TEST else 5)
-    dut.rst_n.value = 1
+    if reset:
+        dut.ui_in.value = 0
+        dut.rst_n.value = 0
+        await ClockCycles(dut.clk, 20 if GL_TEST else 5)
+        dut.rst_n.value = 1
     await ClockCycles(dut.clk, 2)
     cfg = (1 << 6) | (rand_en << 2) | (bypass << 5) | (int(rs) << 3)
     dut.ui_in.value = cfg
@@ -135,9 +143,12 @@ async def _start(dut, rand_en, bypass, rs=False, punc=0):
     return cfg
 
 
-async def _run(dut, frames, rand_en, bypass, ready_prob=1.0, seed=1, rs=False, punc=0):
+async def _run(dut, frames, rand_en, bypass, ready_prob=1.0, seed=1, rs=False, punc=0,
+               reset=True):
+    """Send frames through the transmitter and check every symbol against the
+    reference. Returns with the transmitter still on."""
     rng = random.Random(seed)
-    cfg = await _start(dut, rand_en, bypass, rs, punc)
+    cfg = await _start(dut, rand_en, bypass, rs, punc, reset)
     want = reference(frames, rand_en, bypass, rs, punc)
     queue = [(b, i == 0) for fr in frames for i, b in enumerate(fr)]
     got, qi, idle = [], 0, 0
