@@ -100,6 +100,8 @@ module ber_tester #(
                 .rx_sym_valid(sym_valid), .rx_sym_ready(sym_ready), .rx_sym(noisy),
                 .dec_bit_valid(dec_valid), .dec_bit(dec_bit),
                 .force_state0(1'b0),
+                .tx_mode(1'b0), .par_shift(1'b0), .par_fresh(1'b0),
+                .par_tap(32'd0), .par_top(),
                 .dbg_sweep(), .dbg_idx(), .dbg_pm(), .dbg_surv(),
                 .dbg_commit(), .dbg_best()
             );

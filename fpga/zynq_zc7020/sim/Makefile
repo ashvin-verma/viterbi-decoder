@@ -14,6 +14,7 @@ VERILOG_SOURCES = $(RTL)/project.v $(RTL)/viterbi_core.v $(RTL)/acs_core.v \
   $(RTL)/branch_metric.v $(RTL)/expected_bits.v $(RTL)/pm_bank.v \
   $(RTL)/survivor_mem.v $(RTL)/pm_shift.v $(RTL)/survivor_latch.v $(RTL)/traceback_v2.v $(RTL)/sym_unpacker_4x.v \
   $(RTL)/sym_unpacker_2x3.v $(RTL)/bit_packer_8x.v $(RTL)/ham2.v $(RTL)/ham3.v \
+  $(RTL)/ccsds_tx.v \
   $(FSRC)/viterbi_axi_framebuf.v $(FSRC)/ber_tester.v tb_fb_system.v
 
 ifeq ($(TB_K),3)
