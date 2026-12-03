@@ -64,10 +64,10 @@ COMPILE_ARGS 		+= -I$(SRC_DIR)
 COMPILE_ARGS 		+= -g2012
 
 # ICG=1: simulate the RTL as the ASIC builds it: pm_shift with clock gates
-# (VITERBI_ICG) and survivor_latch with gate-level latches, using behavioral
-# models of the GF180 cells they instantiate. SURV picks the survivor bit:
-# mux (VITERBI_MUXLATCH), sr (VITERBI_SRLATCH) or latq (plain latches).
-SURV ?= mux
+# (VITERBI_ICG), using behavioral models of the GF180 cells it instantiates.
+# SURV picks the survivor bit cell: latq (plain latches, what config.json
+# builds), mux (VITERBI_MUXLATCH) or sr (VITERBI_SRLATCH).
+SURV ?= latq
 ifeq ($(ICG),1)
 COMPILE_ARGS += -DVITERBI_ICG
 ifeq ($(SURV),mux)
@@ -87,7 +87,7 @@ else ifeq ($(TB_K),5)
 COMPILE_ARGS += -DTB_K_VAL=5 -DTB_D_VAL=24 -DTB_G0_VAL=19 -DTB_G1_VAL=29
 SIM_BUILD = sim_build/rtl_k5
 else ifeq ($(TB_K),7)
-COMPILE_ARGS += -DTB_K_VAL=7 -DTB_D_VAL=42 -DTB_G0_VAL=121 -DTB_G1_VAL=91
+COMPILE_ARGS += -DTB_K_VAL=7 -DTB_D_VAL=32 -DTB_G0_VAL=121 -DTB_G1_VAL=91
 SIM_BUILD = sim_build/rtl_k7
 endif
 endif
