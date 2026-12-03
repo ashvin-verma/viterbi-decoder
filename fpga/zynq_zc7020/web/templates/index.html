@@ -172,14 +172,28 @@
         <!-- Bulk decode: image -->
         <section class="card image-section" id="image-section">
             <h2>Bulk Decode: an Image Through the FPGA</h2>
-            <p class="dim">A grayscale image (up to 160&times;160) is split into frames of about 120 bytes,
-            convolutionally encoded, hit with the channel error rate set above, and every frame is decoded
-            by the FPGA. The board's ARM core loops the frames through the decoder with a small C routine,
-            so the time below is measured on the board: the decoder plus about 0.2&nbsp;ms per frame for the
-            ARM to load and read the frame buffer. Network time is not included.</p>
+            <p class="dim">A color or grayscale image, at the resolution you pick (up to 768&nbsp;KB of pixels,
+            e.g. 512&times;512 in color), is split into frames of about 120 bytes, convolutionally encoded, hit
+            with the channel error rate set above, and every frame is decoded by the FPGA. The decoded image
+            streams back and fills in as the board works through it. The board's ARM core loops the frames
+            through the decoder with a small C routine, so the time below is measured on the board: the decoder
+            plus about 0.2&nbsp;ms per frame for the ARM to load and read the frame buffer. Network time is not
+            included.</p>
             <div class="image-controls">
                 <label class="btn-secondary file-btn">Choose image<input type="file" id="image-file" accept="image/*" hidden></label>
                 <button class="btn-secondary" id="image-sample">Use sample image</button>
+                <label class="dim">Size
+                    <select id="image-res">
+                        <option value="64">64 px</option>
+                        <option value="128">128 px</option>
+                        <option value="256" selected>256 px</option>
+                        <option value="384">384 px</option>
+                        <option value="512">512 px</option>
+                        <option value="768">768 px</option>
+                        <option value="1024">1024 px</option>
+                    </select>
+                </label>
+                <label class="dim"><input type="checkbox" id="image-color" checked> Color</label>
                 <label class="dim"><input type="checkbox" id="image-compare"> Compare all K</label>
                 <button class="btn-primary-sm" id="image-run" disabled>Decode image on FPGA</button>
                 <span class="dim" id="image-status"></span>

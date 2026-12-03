@@ -1389,61 +1389,102 @@ compareBtn.addEventListener("click", runCompare);
 // =========================================================================
 // Bulk decode: image
 // =========================================================================
-const IMG_MAX = 160;
+// Limits match the server (MAX_IMAGE_BYTES, MAX_IMAGE_SIDE).
+const IMG_MAX_BYTES = 512 * 512 * 3;
+const IMG_MAX_SIDE = 1024;
+const IMG_MAX_COMPARE = 256 * 256 * 3;
+// Measured frame-buffer throughput on the board (kbit/s), for the estimate.
+const IMG_KBPS = { 3: 2250, 5: 1070, 7: 430, 9: 147 };
+const imageCompare = document.getElementById("image-compare");
 const imageRun = document.getElementById("image-run");
 const imageStatus = document.getElementById("image-status");
 const imageGrid = document.getElementById("image-grid");
-let imagePixels = null;   // {w, h, data: Uint8Array grayscale}
+const imageRes = document.getElementById("image-res");
+const imageColor = document.getElementById("image-color");
+let imageSource = null;   // {el: canvas or image, w, h, label}
+let imagePixels = null;   // {w, h, ch, data: Uint8Array, gray or interleaved RGB}
 
-function toGray(canvas) {
-    const { width: w, height: h } = canvas;
-    const rgba = canvas.getContext("2d").getImageData(0, 0, w, h).data;
-    const g = new Uint8Array(w * h);
-    for (let i = 0; i < w * h; i++) {
-        g[i] = Math.round(0.299 * rgba[4 * i] + 0.587 * rgba[4 * i + 1] + 0.114 * rgba[4 * i + 2]);
+// Resample the source to the chosen longest side (never upscaled), then
+// shrink further if needed so the pixel bytes fit the server limit.
+function resampleSource() {
+    if (!imageSource) return;
+    const { el, w: w0, h: h0, label } = imageSource;
+    const ch = imageColor.checked ? 3 : 1;
+    const side = parseInt(imageRes.value);
+    const maxBytes = imageCompare.checked ? IMG_MAX_COMPARE : IMG_MAX_BYTES;
+    let s = Math.min(1, side / Math.max(w0, h0), IMG_MAX_SIDE / Math.max(w0, h0));
+    let w = Math.max(1, Math.round(w0 * s)), h = Math.max(1, Math.round(h0 * s));
+    let capped = false;
+    if (w * h * ch > maxBytes) {
+        const f = Math.sqrt(maxBytes / (w * h * ch));
+        w = Math.max(1, Math.floor(w * f)); h = Math.max(1, Math.floor(h * f));
+        capped = true;
     }
-    return { w, h, data: g };
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    const ctx = c.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(el, 0, 0, w, h);
+    const rgba = ctx.getImageData(0, 0, w, h).data;
+    const data = new Uint8Array(w * h * ch);
+    for (let i = 0; i < w * h; i++) {
+        if (ch === 3) {
+            data[3 * i] = rgba[4 * i]; data[3 * i + 1] = rgba[4 * i + 1]; data[3 * i + 2] = rgba[4 * i + 2];
+        } else {
+            data[i] = Math.round(0.299 * rgba[4 * i] + 0.587 * rgba[4 * i + 1] + 0.114 * rgba[4 * i + 2]);
+        }
+    }
+    imagePixels = { w, h, ch, data };
+    imageRun.disabled = false;
+    const bytes = data.length;
+    const ks = imageCompare.checked ? [3, 5, 7, 9] : [parseInt(kSelect.value)];
+    const secs = ks.reduce((a, k) => a + bytes * 8 / (IMG_KBPS[k] * 1000), 0);
+    imageStatus.textContent = `${label}: ${w}×${h} ${ch === 3 ? "color" : "gray"}, ` +
+        `${(bytes / 1024).toFixed(1)} KB = ${(bytes * 8).toLocaleString()} bits, ` +
+        `about ${secs < 1 ? "<1" : secs.toFixed(0)} s on the FPGA` +
+        (capped ? ` (scaled to fit the ${maxBytes / 1024} KB limit` +
+                  (imageCompare.checked ? " for comparing all K)" : ")") : "");
+    imageGrid.innerHTML = "";
+    const t = makeTile(w, h, ch, "Original", `${w}×${h}, ${(bytes * 8).toLocaleString()} bits`);
+    paintBytes(t, data, 0);
+    imageGrid.appendChild(t.fig);
+    document.getElementById("image-stats").innerHTML = "";
 }
 
-function setImage(px, label) {
-    imagePixels = px;
-    imageRun.disabled = false;
-    imageStatus.textContent = `${label}: ${px.w}×${px.h} = ${(px.w * px.h / 1024).toFixed(1)} KB, ` +
-        `${(px.w * px.h * 8).toLocaleString()} bits`;
-    imageGrid.innerHTML = "";
-    imageGrid.appendChild(imageTile(px.data, px.w, px.h, "Original", ""));
-    document.getElementById("image-stats").innerHTML = "";
+function setSource(el, w, h, label) {
+    imageSource = { el, w, h, label };
+    resampleSource();
 }
 
 function loadImageFile(file) {
     const img = new Image();
-    img.onload = () => {
-        const s = Math.min(1, IMG_MAX / Math.max(img.width, img.height));
-        const c = document.createElement("canvas");
-        c.width = Math.max(1, Math.round(img.width * s));
-        c.height = Math.max(1, Math.round(img.height * s));
-        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-        setImage(toGray(c), file.name);
-        URL.revokeObjectURL(img.src);
-    };
+    img.onload = () => setSource(img, img.naturalWidth, img.naturalHeight, file.name);
+    img.onerror = () => { imageStatus.textContent = "Could not read that image"; };
     img.src = URL.createObjectURL(file);
 }
 
 function sampleImage() {
-    // Drawn locally: gradients, shapes and text, so bit errors are easy to see.
+    // Drawn locally at 512x384: color gradients, shapes, fine lines and text,
+    // so bit errors are easy to see at any resolution.
     const c = document.createElement("canvas");
-    c.width = IMG_MAX; c.height = 120;
+    c.width = 512; c.height = 384;
     const ctx = c.getContext("2d");
     const grad = ctx.createLinearGradient(0, 0, c.width, c.height);
-    grad.addColorStop(0, "#f2f2f2"); grad.addColorStop(1, "#5a5a5a");
+    grad.addColorStop(0, "#1d4ed8"); grad.addColorStop(0.5, "#7c3aed"); grad.addColorStop(1, "#f59e0b");
     ctx.fillStyle = grad; ctx.fillRect(0, 0, c.width, c.height);
-    ctx.fillStyle = "#111"; ctx.beginPath(); ctx.arc(118, 40, 26, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(118, 40, 14, 0, Math.PI * 2); ctx.fill();
+    const sky = ctx.createRadialGradient(390, 110, 10, 390, 110, 90);
+    sky.addColorStop(0, "#fff7cc"); sky.addColorStop(1, "rgba(255,247,204,0)");
+    ctx.fillStyle = sky; ctx.fillRect(280, 0, 232, 220);
+    ctx.fillStyle = "#facc15"; ctx.beginPath(); ctx.arc(390, 110, 52, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#dc2626"; ctx.fillRect(40, 40, 90, 90);
+    ctx.fillStyle = "#16a34a"; ctx.fillRect(150, 40, 90, 90);
+    ctx.fillStyle = "#0ea5e9"; ctx.fillRect(40, 150, 90, 90);
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(150, 150, 90, 90);
     ctx.strokeStyle = "#000"; ctx.lineWidth = 2;
-    for (let x = 8; x < 80; x += 8) { ctx.beginPath(); ctx.moveTo(x, 10); ctx.lineTo(x, 60); ctx.stroke(); }
-    ctx.fillStyle = "#000"; ctx.font = "bold 22px sans-serif"; ctx.fillText("VITERBI", 10, 92);
-    ctx.font = "12px monospace"; ctx.fillText("rate 1/2 hard decision", 10, 110);
-    setImage(toGray(c), "Sample image");
+    for (let x = 270; x < 500; x += 10) { ctx.beginPath(); ctx.moveTo(x, 200); ctx.lineTo(x, 260); ctx.stroke(); }
+    ctx.fillStyle = "#fff"; ctx.font = "bold 56px sans-serif"; ctx.fillText("VITERBI", 36, 320);
+    ctx.font = "20px monospace"; ctx.fillText("rate 1/2 · hard decision · FPGA", 38, 356);
+    setSource(c, c.width, c.height, "Sample image");
 }
 
 function b64FromBytes(u8) {
@@ -1459,57 +1500,156 @@ function bytesFromB64(b64) {
     return u8;
 }
 
-function imageTile(gray, w, h, title, caption) {
+// A figure with a canvas whose pixels arrive in byte ranges (streamed).
+function makeTile(w, h, ch, title, caption) {
     const fig = document.createElement("figure");
     fig.className = "image-tile";
     const c = document.createElement("canvas");
     c.width = w; c.height = h;
-    const ctx = c.getContext("2d");
-    const im = ctx.createImageData(w, h);
-    for (let i = 0; i < w * h; i++) {
-        im.data[4 * i] = im.data[4 * i + 1] = im.data[4 * i + 2] = gray[i];
-        im.data[4 * i + 3] = 255;
-    }
-    ctx.putImageData(im, 0, 0);
     c.setAttribute("role", "img");
     c.setAttribute("aria-label", `${title}. ${caption}`);
     fig.appendChild(c);
     const cap = document.createElement("figcaption");
-    cap.innerHTML = `<b>${escapeHtml(title)}</b><br><span class="dim">${escapeHtml(caption)}</span>`;
     fig.appendChild(cap);
-    return fig;
+    const tile = { fig, cap, canvas: c, ctx: c.getContext("2d"), im: null, w, h, ch, title,
+                   buf: new Uint8Array(w * h * ch) };
+    tile.im = tile.ctx.createImageData(w, h);   // transparent until bytes arrive
+    setCaption(tile, caption);
+    return tile;
 }
 
-function pixelsWrong(a, b) {
+function setCaption(tile, caption) {
+    tile.cap.innerHTML = `<b>${escapeHtml(tile.title)}</b><br><span class="dim">${escapeHtml(caption)}</span>`;
+    tile.canvas.setAttribute("aria-label", `${tile.title}. ${caption}`);
+}
+
+// Write bytes [from, from + bytes.length) of the image and redraw the rows
+// they cover.
+function paintBytes(tile, bytes, from) {
+    const { w, ch, im, buf } = tile;
+    const px = im.data;
+    buf.set(bytes.subarray(0, Math.max(0, Math.min(bytes.length, buf.length - from))), from);
+    const end = Math.min(buf.length, from + bytes.length);
+    const p0 = Math.floor(from / ch), p1 = Math.ceil(end / ch);
+    for (let p = p0; p < p1; p++) {
+        if (ch === 3) {
+            px[4 * p] = buf[3 * p]; px[4 * p + 1] = buf[3 * p + 1]; px[4 * p + 2] = buf[3 * p + 2];
+        } else {
+            px[4 * p] = px[4 * p + 1] = px[4 * p + 2] = buf[p];
+        }
+        px[4 * p + 3] = 255;
+    }
+    const y0 = Math.floor(p0 / w), y1 = Math.min(tile.h, Math.ceil(p1 / w));
+    if (y1 > y0) tile.ctx.putImageData(im, 0, 0, 0, y0, w, y1 - y0);
+}
+
+function pixelsWrong(a, b, ch) {
     let n = 0;
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) n++;
+    for (let p = 0; p < a.length; p += ch) {
+        for (let c = 0; c < ch; c++) if (a[p + c] !== b[p + c]) { n++; break; }
+    }
     return n;
+}
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+// Poll the job, pulling decoded bytes run by run as the FPGA produces them.
+async function streamImageJob(jobId, tiles, total) {
+    let run = 0, from = 0, haveUncoded = false;
+    const nRuns = tiles.runs.length;
+    const deadline = Date.now() + 10 * 60 * 1000;
+    while (Date.now() < deadline) {
+        const url = `${API_BASE}/api/job/${jobId}?run=${run}&from=${from}` + (haveUncoded ? "" : "&uncoded=1");
+        const resp = await fetch(url);
+        if (resp.status === 429) { await sleep(1000); continue; }
+        const data = await resp.json();
+        if (data.error) throw new Error(data.error);
+        if (data.status === "error") throw new Error(data.result?.error || "Job failed");
+        if (data.status === "queued") {
+            imageRun.textContent = `Queued (#${data.position})...`;
+        } else if (data.status === "programming") {
+            imageRun.textContent = `Programming K=${data.k}...`;
+            statusText.textContent = `Programming FPGA for K=${data.k}...`;
+        } else if (data.status === "decoding") {
+            imageRun.textContent = `Decoding K=${data.k}...`;
+            statusText.textContent = `FPGA decoding image (K=${data.k})` +
+                (nRuns > 1 ? ` — ${run + 1} of ${nRuns}` : "") + "...";
+        }
+        let more = false;
+        const st = data.stream;
+        if (st) {
+            if (st.uncoded_b64 && !haveUncoded) {
+                paintBytes(tiles.uncoded, bytesFromB64(st.uncoded_b64), 0);
+                setCaption(tiles.uncoded, "same channel, no error correction");
+                haveUncoded = true;
+            }
+            const b = bytesFromB64(st.b64);
+            const t = tiles.runs[run];
+            if (b.length) {
+                paintBytes(t, b, from);
+                from += b.length;
+                setCaption(t, `receiving… ${Math.floor(100 * from / total)}%`);
+            }
+            if (from >= total && run < nRuns - 1) { run++; from = 0; more = true; }
+            else if (from < st.available) more = true;
+        }
+        const drained = run === nRuns - 1 && from >= total && haveUncoded;
+        if (data.status === "done" && drained) return data.result;
+        await sleep(more || data.status === "done" ? 120 : 350);
+    }
+    throw new Error("Timed out waiting for the image");
 }
 
 async function runImage() {
     if (!imagePixels) return;
-    const compare = document.getElementById("image-compare").checked;
-    const result = await submitJob("/api/decode_image", {
-        width: imagePixels.w, height: imagePixels.h, pixels: b64FromBytes(imagePixels.data),
-        error_rate: parseInt(errorSlider.value), k: parseInt(kSelect.value), compare
-    }, imageRun, "Decoding...");
-    if (result) renderImageResult(result);
+    const compare = imageCompare.checked;
+    const { w, h, ch, data: orig } = imagePixels;
+    const label = imageRun.textContent;
+    imageRun.disabled = true;
+    imageRun.textContent = "Uploading...";
+    try {
+        const resp = await fetch(API_BASE + "/api/decode_image", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ width: w, height: h, channels: ch, pixels: b64FromBytes(orig),
+                error_rate: parseInt(errorSlider.value), k: parseInt(kSelect.value),
+                compare, stream: true })
+        });
+        const sub = await resp.json();
+        if (sub.error) { alert(sub.error); return; }
+        const ks = compare ? [3, 5, 7, 9] : [parseInt(kSelect.value)];
+        imageGrid.innerHTML = "";
+        const original = makeTile(w, h, ch, "Original", `${w}×${h}, ${(orig.length * 8).toLocaleString()} bits`);
+        paintBytes(original, orig, 0);
+        const tiles = {
+            uncoded: makeTile(w, h, ch, "Sent without coding", "waiting…"),
+            runs: ks.map(k => makeTile(w, h, ch, `FPGA decoded, K=${k}`, "waiting…")),
+        };
+        for (const t of [original, tiles.uncoded, ...tiles.runs]) imageGrid.appendChild(t.fig);
+        document.getElementById("image-stats").innerHTML = "";
+        const res = await streamImageJob(sub.job_id, tiles, orig.length);
+        statusIndicator.className = "indicator on";
+        statusText.textContent = `FPGA Ready (K=${ks[ks.length - 1]} loaded)`;
+        renderImageResult(res, tiles, original);
+        fetchActivity();
+    } catch (e) {
+        statusText.textContent = e.message;
+        alert("Error: " + e.message);
+    } finally {
+        imageRun.disabled = false;
+        imageRun.textContent = label;
+    }
 }
 
-function renderImageResult(res) {
-    const { width: w, height: h } = res;
-    const orig = imagePixels.data;
-    const npx = w * h;
-    imageGrid.innerHTML = "";
-    imageGrid.appendChild(imageTile(orig, w, h, "Original", `${w}×${h}, ${npx * 8} bits`));
-    const raw = bytesFromB64(res.uncoded_b64);
-    imageGrid.appendChild(imageTile(raw, w, h, "Sent without coding",
-        `${res.uncoded_bit_errors} bit errors, ${pixelsWrong(orig, raw)} pixels wrong`));
-    for (const r of res.runs) {
-        const dec = bytesFromB64(r.decoded_b64);
-        imageGrid.appendChild(imageTile(dec, w, h, `FPGA decoded, K=${r.k}`,
-            `${r.bit_errors} bit errors, ${pixelsWrong(orig, dec)} pixels wrong`));
-    }
+function renderImageResult(res, tiles, original) {
+    const orig = original.buf, ch = original.ch;
+    setCaption(tiles.uncoded, `${res.uncoded_bit_errors.toLocaleString()} bit errors, ` +
+        `${pixelsWrong(orig, tiles.uncoded.buf, ch).toLocaleString()} pixels wrong`);
+    res.runs.forEach((r, i) => {
+        const t = tiles.runs[i];
+        setCaption(t, `${r.bit_errors.toLocaleString()} bit errors, ` +
+            `${pixelsWrong(orig, t.buf, ch).toLocaleString()} pixels wrong`);
+    });
     const pct = (res.error_rate * 100).toFixed(0);
     const total = res.runs.reduce((a, r) => a + r.hw_ms, 0);
     const frames = res.runs.reduce((a, r) => a + r.n_frames, 0);
@@ -1528,6 +1668,10 @@ document.getElementById("image-file").addEventListener("change", (e) => {
     if (e.target.files && e.target.files[0]) loadImageFile(e.target.files[0]);
 });
 document.getElementById("image-sample").addEventListener("click", sampleImage);
+imageRes.addEventListener("change", resampleSource);
+imageColor.addEventListener("change", resampleSource);
+imageCompare.addEventListener("change", resampleSource);
+kSelect.addEventListener("change", resampleSource);
 imageRun.addEventListener("click", runImage);
 
 // =========================================================================

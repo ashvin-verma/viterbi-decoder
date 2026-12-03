@@ -32,6 +32,7 @@ import base64
 import json
 import re
 import urllib.error
+import numpy as np
 from flask import Flask, render_template, jsonify, request
 from xsdb_session import PersistentXSDB
 from ber_theory import theory_curves, ebn0_to_p
@@ -205,6 +206,85 @@ def bits_to_bytes_msb(bits):
                 byte_val |= (bits[i + j] << (7 - j))
         result.append(byte_val)
     return result
+
+
+# ---- Vectorized coding for bulk image runs (numpy) ----------------------
+# Same encoder, framing and channel model as the per-bit helpers above, done
+# on whole arrays so a large color image costs milliseconds of Python time
+# instead of seconds. Text decodes keep the per-bit path.
+_ENC_NP = {}
+
+
+def _np_frames(k, payload, error_rate, rng):
+    """Encode payload (bytes) into frame-buffer frames for K, with the
+    hard-decision channel (each symbol hit with probability error_rate,
+    flipping one of its two bits). Returns (frames, bits_per_frame, n_syms,
+    n_hits). Every frame is terminated (m tail zeros) and carries the D-1
+    zero flush symbols, exactly like _code_and_decode."""
+    cfg = K_CONFIGS[k]
+    g0, g1, m, d = cfg["G0"], cfg["G1"], k - 1, cfg["D"]
+    table = _ENC_NP.get(k)
+    if table is None:
+        table = _ENC_NP[k] = np.array(_enc_table(g0, g1, m), dtype=np.uint8)
+    per = frame_payload_bytes(k)
+    flush = bytes((d - 1 + 3) // 4)
+    data = np.frombuffer(bytes(payload), dtype=np.uint8)
+    frames, nbits, n_syms, n_hits = [], [], 0, 0
+    # full frames as one block, the short last frame on its own
+    n_full = len(data) // per
+    groups = []
+    if n_full:
+        groups.append(data[:n_full * per].reshape(n_full, per))
+    if len(data) % per:
+        groups.append(data[n_full * per:].reshape(1, -1))
+    for blk in groups:
+        f, nb = blk.shape[0], blk.shape[1] * 8
+        bits = np.unpackbits(blk, axis=1)                            # MSB first
+        bits = np.concatenate([np.zeros((f, m), np.uint8), bits,     # state 0 ...
+                               np.zeros((f, m), np.uint8)], axis=1)  # ... tail
+        L = nb + m
+        reg = np.zeros((f, L), dtype=np.int32)
+        for j in range(m + 1):          # reg = bit(t) | bit(t-1)<<1 | ...
+            reg |= bits[:, m - j:m - j + L].astype(np.int32) << j
+        syms = table[reg]
+        hit = rng.random((f, L)) < error_rate
+        which = rng.integers(0, 2, size=(f, L), dtype=np.uint8)
+        noisy = syms ^ (hit.astype(np.uint8) << which)
+        n_syms += f * L
+        n_hits += int(hit.sum())
+        pad = (-L) % 4
+        if pad:
+            noisy = np.concatenate([noisy, np.zeros((f, pad), np.uint8)], axis=1)
+        q = noisy.reshape(f, -1, 4)
+        packed = q[:, :, 0] | (q[:, :, 1] << 2) | (q[:, :, 2] << 4) | (q[:, :, 3] << 6)
+        for row in packed:
+            frames.append(row.tobytes() + flush)
+            nbits.append(nb)
+    return frames, nbits, n_syms, n_hits
+
+
+def _np_unframe(outs, nbits):
+    """Decoder outputs (LSB-first packed bits) back to payload bytes."""
+    out = bytearray()
+    for o, nb in zip(outs, nbits):
+        bits = np.unpackbits(np.frombuffer(bytes(o), dtype=np.uint8), bitorder="little")[:nb]
+        if len(bits) < nb:
+            bits = np.concatenate([bits, np.zeros(nb - len(bits), np.uint8)])
+        out += np.packbits(bits).tobytes()
+    return bytes(out)
+
+
+def _np_bit_errors(a, b):
+    x = np.frombuffer(bytes(a), np.uint8) ^ np.frombuffer(bytes(b), np.uint8)
+    return int(np.unpackbits(x).sum())
+
+
+def _np_uncoded(payload, p, seed):
+    """Payload bits sent without coding, each flipped with probability p."""
+    rng = np.random.default_rng(seed ^ 0x5A5A5A5A)
+    data = np.frombuffer(bytes(payload), dtype=np.uint8)
+    flips = np.packbits(rng.random(len(data) * 8) < p)
+    return (data ^ flips).tobytes()
 
 
 def unpack_decoded_bytes(byte_list):
@@ -751,10 +831,11 @@ class DecodeJob:
     with the same channel seed."""
     __slots__ = ("id", "k", "ks", "message", "payload", "payload_type", "width",
                  "height", "error_rate", "trellis", "seed", "status", "position",
-                 "result", "created", "kind", "progress")
+                 "result", "created", "kind", "progress", "channels", "stream",
+                 "stream_wanted", "uncoded", "payload_len")
 
     def __init__(self, job_id, ks, error_rate, message=None, payload=None,
-                 width=0, height=0, trellis=False):
+                 width=0, height=0, trellis=False, channels=1, stream_wanted=False):
         self.kind = "decode"
         self.id = job_id
         self.ks = list(ks)
@@ -771,11 +852,24 @@ class DecodeJob:
         self.result = None
         self.created = time.time()
         self.progress = {"done": 0, "total": len(self.ks)}
+        self.channels = channels
+        # Image runs: decoded bytes per K, filled chunk by chunk while the
+        # FPGA works, so clients can draw the image as it comes in.
+        self.stream = [bytearray() for _ in self.ks] if payload is not None else None
+        self.stream_wanted = stream_wanted
+        self.uncoded = None
+        self.payload_len = len(payload) if payload is not None else 0
 
 
 MAX_TEXT_CHARS = 2000
 TRELLIS_MAX_SYMS = 200   # 24 chars + tail: keeps K=9 within the capture BRAM
-MAX_IMAGE_PIXELS = 160 * 160
+MAX_IMAGE_BYTES = 512 * 512 * 3   # e.g. 512x512 color or 886x886 gray
+MAX_IMAGE_SIDE = 1024
+# Compare-all-K runs every K back to back (K=9 is ~150 kbit/s through the
+# frame buffer); keep them to ~15 s of FPGA time.
+MAX_COMPARE_BYTES = 256 * 256 * 3
+IMG_CHUNK_FRAMES = 256            # frames per board round trip (~30 KB at K=7)
+STREAM_POLL_MAX = 256 * 1024      # decoded bytes returned per poll
 
 
 class BerJob:
@@ -1035,13 +1129,47 @@ def _run_decode_pipeline(k, message, error_rate, use_fpga_hw, fpga_ref,
     return out
 
 
-def _run_image_pipeline(k, pixels, width, height, error_rate, fpga_ref, seed):
-    """Grayscale image bytes through the coded link, plus the same bits sent
-    uncoded at the same bit-flip probability for comparison."""
-    r = _code_and_decode(k, pixels, error_rate, fpga_ref, seed)
-    out = _public(r)
-    out.update({"type": "image", "width": width, "height": height,
-                "decoded_b64": base64.b64encode(r["decoded"]).decode(), "seed": seed})
+def _run_image_pipeline(job, idx, k, fpga_ref):
+    """Image bytes (gray or RGB) through the coded link at K, decoded on the
+    FPGA a chunk of frames at a time. Each chunk's decoded bytes are appended
+    to job.stream[idx] as soon as the board returns them."""
+    pixels, seed, error_rate = job.payload, job.seed, job.error_rate
+    rng = np.random.default_rng(seed)
+    per = frame_payload_bytes(k)
+    step = per * IMG_CHUNK_FRAMES
+    buf = job.stream[idx]
+    n_frames = n_syms = n_hits = n_in = 0
+    hw_ms = 0.0
+    t0 = time.perf_counter()
+    for off in range(0, len(pixels), step):
+        frames, nbits, ns, nh = _np_frames(k, pixels[off:off + step], error_rate, rng)
+        outs, ms = fpga_ref.decode_frames(frames)
+        buf += _np_unframe(outs, nbits)
+        n_frames += len(frames)
+        n_syms += ns
+        n_hits += nh
+        n_in += sum(len(f) for f in frames)
+        hw_ms += ms
+        job.progress = {"done": idx, "total": len(job.ks),
+                        "bytes": len(buf), "bytes_total": len(pixels)}
+    wall_ms = (time.perf_counter() - t0) * 1000
+    decoded = bytes(buf)
+    info_bits = len(pixels) * 8
+    bit_errors = _np_bit_errors(pixels, decoded)
+    out = {
+        "k": k, "type": "image", "width": job.width, "height": job.height,
+        "channels": job.channels, "seed": seed,
+        "info_bits": info_bits, "bit_errors": bit_errors,
+        "num_symbols": n_syms, "num_errors_injected": n_hits,
+        "channel_ber": round(100 * n_hits / n_syms, 2) if n_syms else 0,
+        "decoded_ber": round(100 * bit_errors / info_bits, 3) if info_bits else 0,
+        "n_frames": n_frames, "frame_payload_bytes": per,
+        "hw_ms": round(hw_ms, 2), "decode_time_ms": round(wall_ms, 1),
+        "throughput_kbps": round(info_bits / hw_ms, 1) if hw_ms > 0 else None,
+        "decode_method": "FPGA", "num_input_bytes": n_in,
+    }
+    if not job.stream_wanted:   # streaming clients already hold the bytes
+        out["decoded_b64"] = base64.b64encode(decoded).decode()
     return out
 
 
@@ -1075,13 +1203,15 @@ def _run_job(job):
     seed = job.seed
     ks = job.ks
     runs = []
-    for k in ks:
+    if job.payload_type == "image":
+        # A symbol hit flips one of its 2 coded bits -> per-bit p = error_rate/2.
+        job.uncoded = _np_uncoded(job.payload, job.error_rate / 2, seed)
+    for idx, k in enumerate(ks):
         _ensure_k(job, k)
         job.status = "decoding"
         job.k = k
         if job.payload_type == "image":
-            res = _run_image_pipeline(k, job.payload, job.width, job.height,
-                                      job.error_rate, fpga, seed)
+            res = _run_image_pipeline(job, idx, k, fpga)
         else:
             res = _run_decode_pipeline(k, job.message, job.error_rate, True, fpga,
                                        include_trellis=job.trellis and len(ks) == 1,
@@ -1093,7 +1223,11 @@ def _run_job(job):
                      f"{res['hw_ms']:.0f} ms on FPGA")
 
     payload = job.payload if job.payload_type == "image" else job.message.encode("ascii")
-    raw, raw_errs = _uncoded_reference(payload, job.error_rate, seed)
+    if job.payload_type == "image":
+        raw = job.uncoded
+        raw_errs = _np_bit_errors(payload, raw)
+    else:
+        raw, raw_errs = _uncoded_reference(payload, job.error_rate, seed)
     if len(ks) == 1 and job.payload_type == "text":
         result = runs[0]
         result["uncoded_bit_errors"] = raw_errs
@@ -1106,8 +1240,10 @@ def _run_job(job):
               "error_rate": job.error_rate,
               "uncoded_bit_errors": raw_errs, "info_bits": len(payload) * 8}
     if job.payload_type == "image":
-        result.update({"width": job.width, "height": job.height,
-                       "uncoded_b64": base64.b64encode(raw).decode()})
+        result.update({"width": job.width, "height": job.height, "channels": job.channels,
+                       "streamed": job.stream_wanted})
+        if not job.stream_wanted:
+            result["uncoded_b64"] = base64.b64encode(raw).decode()
     else:
         result["input_text"] = job.message
         result["uncoded_text"] = raw.decode("ascii", errors="replace")
@@ -1506,8 +1642,11 @@ def _submit(job):
 
 @app.route("/api/decode_image", methods=["POST"])
 def api_decode_image():
-    """Bulk decode: an 8-bit grayscale image (raw pixels, base64) is encoded,
-    sent through the channel and decoded frame by frame on the FPGA."""
+    """Bulk decode: an 8-bit grayscale or RGB image (raw pixels, base64,
+    channels = 1 or 3, interleaved) is encoded, sent through the channel and
+    decoded frame by frame on the FPGA. With "stream": true the decoded
+    bytes are fetched while the job runs (GET /api/job/<id>?run=&from=)
+    and left out of the final result."""
     if not bulk_limiter.allow(get_client_ip()):
         return jsonify({"error": "Image runs are limited to 2 per 30 s"}), 429
     if not USE_FPGA:
@@ -1520,15 +1659,25 @@ def api_decode_image():
         pixels = base64.b64decode(data["pixels"], validate=True)
         error_rate = max(0.0, min(100.0, float(data.get("error_rate", 0)))) / 100.0
         req_k = int(data.get("k", K))
+        channels = int(data.get("channels", 1))
     except Exception:
         return jsonify({"error": "Invalid image request"}), 400
-    if not (1 <= w <= 160 and 1 <= h <= 160) or len(pixels) != w * h:
-        return jsonify({"error": "Image must be at most 160x160 grayscale"}), 400
+    if channels not in (1, 3):
+        return jsonify({"error": "channels must be 1 (gray) or 3 (RGB)"}), 400
+    if not (1 <= w <= MAX_IMAGE_SIDE and 1 <= h <= MAX_IMAGE_SIDE) \
+            or w * h * channels > MAX_IMAGE_BYTES or len(pixels) != w * h * channels:
+        return jsonify({"error": f"Image must be at most {MAX_IMAGE_SIDE} px a side and "
+                                 f"{MAX_IMAGE_BYTES // 1024} KB of pixels "
+                                 f"(e.g. 512x512 color)"}), 400
     if req_k not in K_CONFIGS:
         return jsonify({"error": f"Invalid K={req_k}"}), 400
     ks = sorted(K_CONFIGS) if data.get("compare") else [req_k]
+    if len(ks) > 1 and len(pixels) > MAX_COMPARE_BYTES:
+        return jsonify({"error": f"Compare all K is limited to {MAX_COMPARE_BYTES // 1024} KB "
+                                 f"of pixels (e.g. 256x256 color)"}), 400
     return _submit(DecodeJob(uuid.uuid4().hex[:12], ks, error_rate,
-                             payload=pixels, width=w, height=h))
+                             payload=pixels, width=w, height=h, channels=channels,
+                             stream_wanted=bool(data.get("stream"))))
 
 
 @app.route("/api/job/<job_id>")
@@ -1551,6 +1700,22 @@ def api_job_status(job_id):
     if job.kind == "decode":
         resp["progress"] = job.progress
         resp["ks"] = job.ks
+        if job.stream is not None and "run" in request.args:
+            # Decoded bytes of run `run` from byte `from` on, as far as the
+            # FPGA has got; clients advance `from` and then `run`.
+            try:
+                run = max(0, min(len(job.ks) - 1, int(request.args.get("run", 0))))
+                start = max(0, int(request.args.get("from", 0)))
+            except ValueError:
+                return jsonify({"error": "Bad run/from"}), 400
+            buf = job.stream[run]
+            have = len(buf)
+            chunk = bytes(buf[start:min(have, start + STREAM_POLL_MAX)])
+            resp["stream"] = {"run": run, "k": job.ks[run], "from": start,
+                              "b64": base64.b64encode(chunk).decode(),
+                              "available": have, "total": job.payload_len}
+            if request.args.get("uncoded") and job.uncoded is not None:
+                resp["stream"]["uncoded_b64"] = base64.b64encode(job.uncoded).decode()
     if job.status in ("done", "error") or job.kind == "ber":
         resp["result"] = job.result
     return jsonify(resp)
@@ -1644,7 +1809,7 @@ if __name__ == "__main__":
     )
 
     # Limit request body size (16 KB — decode payloads are tiny)
-    app.config["MAX_CONTENT_LENGTH"] = 64 * 1024   # 160x160 image as base64 ~34 KB
+    app.config["MAX_CONTENT_LENGTH"] = 1536 * 1024   # 768 KB of pixels as base64 ~1 MB
 
     if "--no-fpga" in sys.argv:
         USE_FPGA = False
