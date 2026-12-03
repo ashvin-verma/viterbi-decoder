@@ -20,6 +20,10 @@
   "PL_MAX_DISPLACEMENT_X": 1000,
   "PL_MAX_DISPLACEMENT_Y": 400,
 
+  "//": "Antenna repair by layer jumpers only: at 2x2 D=28 diode insertion found no",
+  "//": "free site (DPL-0036 in antenna_repair) after placement, CTS and routing passed.",
+  "GRT_ANTENNA_REPAIR_JUMPER_ONLY": true,
+
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
   "CLOCK_PERIOD": 70,
