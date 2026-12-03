@@ -41,8 +41,14 @@ module tt_um_viterbi_core #(
     localparam int M            = (K>1)?(K-1):1;
     localparam int S            = 1 << M;
     localparam int Wb           = $clog2(RATE + 1);        // hard-decision BM width
-    localparam int TIME_W       = (D>1) ? $clog2(D) : 1;   // circular index width
-    localparam int WARM_W       = TIME_W + 1;
+    // Survivor rows stored. The decision read from the row of symbol t names
+    // the bit that left the state there, i.e. the input bit of symbol t-M. So
+    // the decoded bit D-1 symbols behind the newest symbol is read from the
+    // row of symbol t-(D-1)+M, and no older row is needed: tracing on through
+    // M more rows would only shift that bit down to the LSB of the state.
+    localparam int ROWS         = D - M;
+    localparam int TIME_W       = (ROWS>1) ? $clog2(ROWS) : 1;   // circular index width
+    localparam int WARM_W       = ((D>1) ? $clog2(D) : 1) + 1;
 
     typedef enum logic [2:0] { ST_IDLE, ST_INIT, ST_SWEEP, ST_COMMIT, ST_WRITE } fsm_e;
     fsm_e state, state_n;
@@ -240,7 +246,7 @@ module tt_um_viterbi_core #(
     // Survivors: latch array, one row per symbol. The row pointer advances when
     // the next symbol is accepted, so during COMMIT and WRITE it still names the
     // row being written (which is also where traceback starts).
-    survivor_latch #(.K(K), .D(D)) u_surv (
+    survivor_latch #(.K(K), .D(ROWS)) u_surv (
         .clk(clk), .rst(rst),
         .advance(accept_sym),
         .wr_strobe(surv_wr_strobe), .surv_row(surv_row),
@@ -249,8 +255,9 @@ module tt_um_viterbi_core #(
     );
 
     // Warm-up counting and TB start generation
-    // We want TB to start on the *first* commit where the buffer already holds D rows.
-    // So: if (warm_cnt == D-1) on this commit, we can start now (decision depth = D-1).
+    // TB starts on the first commit that has D symbols behind it (decision
+    // depth D-1), i.e. when warm_cnt == D-1 on this commit; the ROWS newest
+    // rows it reads are all written by then.
     wire this_commit = (state == ST_COMMIT);
     wire [WARM_W-1:0] warm_cnt_next = warm_cnt + WARM_W'(this_commit);
 
@@ -290,8 +297,9 @@ module tt_um_viterbi_core #(
         end
     end
 
-    // Traceback burst: exactly D steps; emit oldest bit (decision depth = D-1)
-    traceback_v2 #(.K(K), .D(D)) u_tb (
+    // Traceback burst: ROWS steps; the decision read from the oldest row is
+    // the decoded bit (decision depth = D-1)
+    traceback_v2 #(.K(K), .D(ROWS)) u_tb (
         .clk(clk), .rst(rst),
         .start(tb_start),
         .start_time(tb_start_time),

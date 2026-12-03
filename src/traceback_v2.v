@@ -1,9 +1,15 @@
 `default_nettype none
 
+// Traceback burst over D survivor rows, newest first. The decision read at
+// (time, state) is the oldest bit of the predecessor state, so the last read
+// (row start_time-(D-1)) is itself the decoded bit: the input bit D-1+M
+// symbols before start_time. Following it further would only shift it through
+// the state register, which is why the core stores M rows fewer than its
+// decision depth.
 module traceback_v2 #(
     parameter int K = 5,
     parameter int M = K - 1,
-    parameter int D = 24
+    parameter int D = 24      // rows read per burst
 )(
     input  wire clk,
     input  wire rst,
@@ -89,7 +95,7 @@ module traceback_v2 #(
                 depth    <= depth + COUNT_W'(1);
 
                 if (depth == COUNT_W'(D>0?D-1:0)) begin
-                    dec_bit       <= tb_state[0];
+                    dec_bit       <= tb_surv_bit;   // decision at the oldest row
                     dec_bit_valid <= 1'b1;
                     busy          <= 1'b0;
                     fsm           <= TB_IDLE;
