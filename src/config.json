@@ -59,9 +59,10 @@
   "//": "latch row enables) with ~3k buffers (47k um2, 13% of the design) at",
   "//": "fanout 10 / slew margin 20%, and signoff still showed 640 slew warnings.",
   "//": "Setup slack is >20 ns at 70 ns, so allow wider fanout and no slew margin;",
-  "//": "32 because each one-hot state select of the survivor read drives D<=32 rows.",
+  "//": "36 because each one-hot state select of the survivor read and each survivor data bit",
+  "//": "drives one load in every row, and D=42 keeps D-6 = 36 rows.",
   "//": "the capacitance margin stays.",
-  "MAX_FANOUT_CONSTRAINT": 32,
+  "MAX_FANOUT_CONSTRAINT": 36,
   "DESIGN_REPAIR_MAX_SLEW_PCT": 0,
   "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 0,
 
