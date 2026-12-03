@@ -12,6 +12,7 @@
 //   metric0 = pm0 + bm0
 //   metric1 = pm1 + bm1
 //   If metric1 < metric0: select path 1 (surv=1), else path 0 (surv=0)
+//   pm_out = selected metric - delta (the minimum the previous sweep stored)
 //==============================================================================
 
 module tb_acs_core;
@@ -23,6 +24,7 @@ module tb_acs_core;
   // DUT signals
   reg [Wm-1:0] pm0, pm1;
   reg [Wb-1:0] bm0, bm1;
+  reg [Wm-1:0] delta;
   wire [Wm-1:0] pm_out;
   wire surv;
   
@@ -40,6 +42,7 @@ module tb_acs_core;
     .pm1(pm1),
     .bm0(bm0),
     .bm1(bm1),
+    .delta(delta),
     .force0(1'b0),
     .pm_out(pm_out),
     .surv(surv)
@@ -92,6 +95,7 @@ module tb_acs_core;
     test_num = 0;
     pass_count = 0;
     fail_count = 0;
+    delta = 0;
     
     $display("=======================================================");
     $display("ACS Core Testbench");
@@ -168,6 +172,26 @@ module tb_acs_core;
     
     // Test 15: Large BM difference (m0=100 < m1=103)
     test_case(100, 100, 0, 3, 0, 100);
+
+    // ===================================================================
+    // SUBTRACTED MINIMUM: pm_out = winner - delta
+    // ===================================================================
+    $display("--- Subtracted Minimum ---");
+    $display("");
+
+    // Test 16: delta=2, path 1 wins (m1=12 < m0=13), 12-2=10
+    delta = 2;
+    test_case(10, 10, 3, 2, 1, 10);
+
+    // Test 17: delta equals the winner (tie at 11, path 0), 11-11=0
+    delta = 11;
+    test_case(10, 11, 1, 0, 0, 0);
+
+    // Test 18: sums past 2^Wm are compared and brought back unwrapped
+    //          (m0=257, m1=256, path 1; 256-2=254)
+    delta = 2;
+    test_case(254, 253, 3, 3, 1, 254);
+    delta = 0;
     
     // ===================================================================
     // Summary

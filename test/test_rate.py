@@ -109,7 +109,7 @@ async def test_rate_spaced_errors(dut):
 
 @cocotb.test()
 async def test_rate_long_stream(dut):
-    """Long stream with errors: metrics wrap many times (modulo arithmetic)."""
+    """Long stream with errors: the true path metrics outgrow the stored width many times over."""
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     await _reset(dut)
     assert await _decode_with_errors(dut, 3, 400, 2 * K) == 0

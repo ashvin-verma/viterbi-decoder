@@ -3,7 +3,7 @@
 module tt_um_viterbi_core #(
     parameter int K       = 5,
     parameter int D       = 24,
-    parameter int Wm      = 5,     // modulo path metrics: 2^(Wm-1) > RATE*K (see acs_core)
+    parameter int Wm      = 4,     // path metrics: 2^Wm > RATE*K (see acs_core)
     parameter int RATE    = 2,
     parameter int G0_OCT  = 'o23,   // default (23,35) for K=5
     parameter int G1_OCT  = 'o35,
@@ -11,7 +11,7 @@ module tt_um_viterbi_core #(
     // Rate 1/RATE for any RATE <= 8: polynomial i at G_OCT_VEC[32*i +: 32].
     // Used instead of G0/G1/G2_OCT when non-zero (see expected_bits).
     parameter logic [8*32-1:0] G_OCT_VEC = '0,
-    // Unused: modulo metrics never overflow. Kept so old instantiations build.
+    // Unused: the metrics never overflow. Kept so old instantiations build.
     parameter int NORM    = 0,
     // 1: one path-metric bank doubles as the CCSDS transmitter's RS parity
     // register while rst holds the decoder (par_* ports; see pm_shift).
@@ -83,6 +83,7 @@ module tt_um_viterbi_core #(
 
     // Best state argmin over pm_out (curr metrics at time t)
     logic [Wm-1:0]         best_metric;
+    logic [Wm-1:0]         pm_delta;        // minimum of the bank being read
     logic [$clog2(S)-1:0]  best_state;
 
     // Registered ACS output (pipeline stage before metric write / argmin)
@@ -187,9 +188,7 @@ module tt_um_viterbi_core #(
 
     // Argmin over the registered metrics. *_f include the candidate in pm_q,
     // which matters in COMMIT, when the last state is still in flight.
-    // Modulo compare: pm_q <= best_metric  <=>  !(best_metric < pm_q)
-    wire [Wm-1:0]         best_diff     = best_metric - pm_q;
-    wire                  take          = pm_vld_q && (!best_vld || !best_diff[Wm-1]);  // tie-break toward later state
+    wire                  take          = pm_vld_q && (!best_vld || (pm_q <= best_metric));  // tie-break toward later state
     wire [Wm-1:0]         best_metric_f = take ? pm_q  : best_metric;
     wire [$clog2(S)-1:0]  best_state_f  = take ? idx_q : best_state;
 
@@ -207,6 +206,16 @@ module tt_um_viterbi_core #(
         end
     end
 
+
+    // The minimum of the metrics a sweep stored is what the next sweep
+    // subtracts from the ones it writes (see acs_core). best_metric holds it
+    // from COMMIT until the next sweep's first candidate; keep a copy for the
+    // length of that sweep. For the first sweep it is 0, like the smallest
+    // metric that sweep reads.
+    always_ff @(posedge clk or posedge rst) begin
+        if (rst)             pm_delta <= '0;
+        else if (accept_sym) pm_delta <= best_metric;
+    end
 
     // Until the first sweep after reset has committed, the old bank holds
     // garbage: read state 0 as 0 and every other state as INIT_OTHER instead.
@@ -240,26 +249,31 @@ module tt_um_viterbi_core #(
     // take p0 unconditionally (the first one reading state 0 as 0). After
     // them every state holds the metric of its one path from state 0, exactly
     // what a decoder starting with infinite metrics on states 1..S-1 holds,
-    // and the modulo compares take over with the spread already within
-    // RATE*M. No "infinity" has to fit in the metric width.
+    // and the compares take over with the spread already within RATE*M. No
+    // "infinity" has to fit in the metric width.
     //
-    // INIT_OTHER only marks the not-yet-reachable states on the debug taps
-    // (they are never selected, and no traceback runs before they are gone);
-    // with one bit more than the minimum Wm it also stays inside the compare
-    // window, so dbg_best is right from the first symbol (see project.v).
-    localparam logic [Wm-1:0] INIT_OTHER = Wm'(1 << (Wm-2));
+    // At the minimum width the first sweep reads the other states as 0 too:
+    // until all states descend from state 0 no metric exceeds RATE*M then, so
+    // nothing overflows, and what the not-yet-reachable states hold is never
+    // selected. With a bit to spare (debug builds, see project.v) they read
+    // as INIT_OTHER = 2^(Wm-1), more than any path from state 0 costs during
+    // start-up and small enough that RATE*(M-1) on top still fits: the debug
+    // taps show them apart from real paths and dbg_best is right from the
+    // first symbol.
+    localparam int WM_MIN = $clog2(RATE * K + 1);      // 2^WM_MIN > RATE*K
+    localparam logic [Wm-1:0] INIT_OTHER = (Wm > WM_MIN) ? Wm'(1 << (Wm-1)) : '0;
     generate
-        if ((1 << (Wm-1)) <= RATE * K) begin : g_wm_too_small
-            initial $fatal(1, "viterbi_core: Wm=%0d too small for K=%0d RATE=%0d (need 2^(Wm-1) > RATE*K)", Wm, K, RATE);
+        if (Wm < WM_MIN) begin : g_wm_too_small
+            initial $fatal(1, "viterbi_core: Wm=%0d too small for K=%0d RATE=%0d (need 2^Wm > RATE*K)", Wm, K, RATE);
         end
     endgenerate
     wire starting = !tb_warmed_up && (warm_cnt < WARM_W'(M));
     wire [Wm-1:0] pm0_n = first_sweep ? ((p0 == '0) ? '0 : INIT_OTHER) : pm0;
     wire [Wm-1:0] pm1_n = first_sweep ? INIT_OTHER : pm1;
 
-    // Add-Compare-Select (modulo metrics)
+    // Add-Compare-Select
     acs_core #(.Wm(Wm), .Wb(Wb)) u_acs (
-        .pm0(pm0_n), .pm1(pm1_n), .bm0(bm0), .bm1(bm1), .force0(starting),
+        .pm0(pm0_n), .pm1(pm1_n), .bm0(bm0), .bm1(bm1), .delta(pm_delta), .force0(starting),
         .pm_out(pm_out), .surv(surv_sel)
     );
 
