@@ -15,11 +15,16 @@
 //   * The core keeps surv_row stable for at least one cycle before the
 //     strobes rise and after they fall.
 //
-// VITERBI_SRLATCH (GF180 ASIC build) makes each bit a set-reset latch out of
-// two gates instead of a library D latch: 28.5 um2 (nand2 + oai21) against
-// 43.9 um2 (latq_1). A row is written in two steps: clr_strobe presets it,
-// then wr_strobe pulls down the bits whose data is 0. Without the define each
-// row is a plain transparent latch and clr_strobe is unused (FPGA build).
+// Three ways to build a bit, all with the same contents after a write:
+//   * default: a transparent latch (latq_1 on GF180, 43.9 um2; LDCE on the
+//     FPGA). clr_strobe is unused.
+//   * VITERBI_MUXLATCH (GF180): a mux2_1 with its output fed back to input 0,
+//     28.5 um2. Inside the cell that is two clocked inverters on one node and
+//     an output inverter, i.e. a static latch that is transparent while S is
+//     high. Written like the library latch; clr_strobe is unused.
+//   * VITERBI_SRLATCH (GF180): a set-reset latch out of nand2_1 + oai21_1,
+//     28.5 um2. A row is written in two steps: clr_strobe presets it, then
+//     wr_strobe pulls down the bits whose data is 0.
 module survivor_latch #(
     parameter int K = 5,
     parameter int M = K - 1,
@@ -71,6 +76,17 @@ module survivor_latch #(
       for (b = 0; b < S; b = b + 1) begin : g_bit
         gf180mcu_fd_sc_mcu7t5v0__oai21_1 u_x (.A1(en_n), .A2(surv_row[b]), .B(q[b]), .ZN(x[b]));
         gf180mcu_fd_sc_mcu7t5v0__nand2_1 u_q (.A1(clr_n), .A2(x[b]), .ZN(q[b]));
+      end
+`elsif VITERBI_MUXLATCH
+      // en is one gate on the strobe and the row select, as above. While en
+      // is low, Z holds itself through I0 and surv_row has no path to the
+      // stored node; surv_row is stable for the whole of the enable pulse.
+      wire en;
+      gf180mcu_fd_sc_mcu7t5v0__and2_1 u_en (.A1(wr_strobe), .A2(row_sel[r]), .Z(en));
+      wire [S-1:0] q;
+      genvar b;
+      for (b = 0; b < S; b = b + 1) begin : g_bit
+        gf180mcu_fd_sc_mcu7t5v0__mux2_1 u_l (.I0(q[b]), .I1(surv_row[b]), .S(en), .Z(q[b]));
       end
 `else
       wire en = wr_strobe & row_sel[r];

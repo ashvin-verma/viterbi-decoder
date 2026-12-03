@@ -64,10 +64,17 @@ COMPILE_ARGS 		+= -I$(SRC_DIR)
 COMPILE_ARGS 		+= -g2012
 
 # ICG=1: simulate the RTL as the ASIC builds it: pm_shift with clock gates
-# (VITERBI_ICG) and survivor_latch with set-reset latches (VITERBI_SRLATCH),
-# using behavioral models of the GF180 cells they instantiate.
+# (VITERBI_ICG) and survivor_latch with gate-level latches, using behavioral
+# models of the GF180 cells they instantiate. SURV picks the survivor bit:
+# mux (VITERBI_MUXLATCH), sr (VITERBI_SRLATCH) or latq (plain latches).
+SURV ?= mux
 ifeq ($(ICG),1)
-COMPILE_ARGS += -DVITERBI_ICG -DVITERBI_SRLATCH
+COMPILE_ARGS += -DVITERBI_ICG
+ifeq ($(SURV),mux)
+COMPILE_ARGS += -DVITERBI_MUXLATCH
+else ifeq ($(SURV),sr)
+COMPILE_ARGS += -DVITERBI_SRLATCH
+endif
 VERILOG_SOURCES += $(PWD)/gf180_icg_model.v $(PWD)/gf180_gate_model.v
 endif
 

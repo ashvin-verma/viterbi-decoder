@@ -1,5 +1,6 @@
 // Behavioral models of the GF180 gates that survivor_latch.v instantiates with
-// VITERBI_SRLATCH, for RTL simulation (gate-level tests use the PDK's models).
+// VITERBI_MUXLATCH or VITERBI_SRLATCH, for RTL simulation (gate-level tests use
+// the PDK's models).
 `timescale 1ns / 1ps
 module gf180mcu_fd_sc_mcu7t5v0__nand2_1 (input wire A1, input wire A2, output wire ZN);
   assign ZN = ~(A1 & A2);
@@ -7,4 +8,15 @@ endmodule
 
 module gf180mcu_fd_sc_mcu7t5v0__oai21_1 (input wire A1, input wire A2, input wire B, output wire ZN);
   assign ZN = ~((A1 | A2) & B);
+endmodule
+
+module gf180mcu_fd_sc_mcu7t5v0__and2_1 (input wire A1, input wire A2, output wire Z);
+  assign Z = A1 & A2;
+endmodule
+
+// Same three product terms as the PDK model: the I0 & I1 term keeps Z steady
+// when S changes with both inputs equal, which is what lets the cell hold its
+// own output (Z wired back to I0).
+module gf180mcu_fd_sc_mcu7t5v0__mux2_1 (input wire I0, input wire I1, input wire S, output wire Z);
+  assign Z = (I0 & I1) | (~S & I0) | (S & I1);
 endmodule
