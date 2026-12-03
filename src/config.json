@@ -44,6 +44,9 @@
   "DEFAULT_CORNER": "max_ss_125C_3v00",
   "RUN_POST_GRT_RESIZER_TIMING": true,
 
+  "//": "pm_shift.v: clock-gate the path-metric banks with the GF180 ICG cell.",
+  "VERILOG_DEFINES": ["VITERBI_ICG"],
+
   "//": "survivor_latch.v is a latch array; map Yosys latches to latq cells.",
   "SYNTH_LATCH_MAP": "dir::gf180_latch_map.v",
 

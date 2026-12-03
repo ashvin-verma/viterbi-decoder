@@ -40,6 +40,24 @@ module pm_shift #(
 
   // No reset: the core overrides reads during the first sweep after reset, and
   // every sweep writes all S entries of the new bank before it is read.
+`ifdef VITERBI_ICG
+  // ASIC (GF180): one integrated clock gate per bank instead of a hold mux in
+  // front of every bank bit (2*S*Wm mux2 cells; GF180 has no enable flop).
+  // The banks shift on every edge of their gated clock.
+  wire clk_a, clk_b;
+  gf180mcu_fd_sc_mcu7t5v0__icgtp_1 u_icg_a (.CLK(clk), .E(shift_a), .TE(1'b0), .Q(clk_a));
+  gf180mcu_fd_sc_mcu7t5v0__icgtp_1 u_icg_b (.CLK(clk), .E(shift_b), .TE(1'b0), .Q(clk_b));
+  integer i;
+  always_ff @(posedge clk_a) begin
+    for (i = 0; i < S - 1; i = i + 1) bank_a[i] <= bank_a[i+1];
+    bank_a[S-1] <= wr_pm;
+  end
+  integer j;
+  always_ff @(posedge clk_b) begin
+    for (j = 0; j < S - 1; j = j + 1) bank_b[j] <= bank_b[j+1];
+    bank_b[S-1] <= wr_pm;
+  end
+`else
   integer i;
   always_ff @(posedge clk) begin
     if (shift_a) begin
@@ -51,6 +69,7 @@ module pm_shift #(
       bank_b[S-1] <= wr_pm;
     end
   end
+`endif
 
   assign rd_pm0 = old_is_a ? bank_a[0]   : bank_b[0];
   assign rd_pm1 = old_is_a ? bank_a[S/2] : bank_b[S/2];
