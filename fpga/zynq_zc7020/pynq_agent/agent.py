@@ -13,19 +13,32 @@ Run as root inside the PYNQ venv (needed for /dev/mem and the FPGA manager):
 Expects viterbi_ps7_k{K}.bit next to this file.
 
 API (JSON over HTTP; every call is serialized -- the PL is one shared device):
-    GET  /ping                      -> {"ok", "status", "k"}
+    GET  /ping                      -> {"ok", "status", "k", "variant", "lease"}
     POST /program   {"k"}           -> {"ok", "message"}
+                    {"k", "variant"}   loads viterbi_ps7_k{K}{variant}.bit; lease holders only
     GET  /hwconfig                  -> {"value"}
     POST /decode    {"frame_len", "words": [u32...]} -> {"out_count", "words"}
     POST /decode_many {"frames": [base64...]} -> {"outputs": [base64...], "hw_ms"}
     POST /trellis   {"read_pm"}     -> {"entries", "steps", "pm", "sv", "bs"}
     POST /ber_point {"thresh", "maxerrs", "timeout_ms", "seed"} -> {"values": [11 x u32]}
+    POST /regs      {"ops": [...], "id"}  -> {"results": [...], "ms"}
+        A repeat of the last call's "id" returns that call's answer without
+        running the ops again, so a client can retry after a lost connection.
+        Register access inside the frame buffer window, for validate/run_validation.py:
+        ["w", addr, value]  ["wn", addr, [values]]  ["r", addr, n] -> [n words]
+        ["wait", addr, mask, value, ms] -> [register, 1 if met else 0]  ["sleep", ms]
+    POST /lease     {"owner", "ttl_s"} -> {"ok", "owner", "ttl_s"};  {"owner", "release": true}
+        While a lease runs, only requests with the header X-Agent-Owner: <owner>
+        are served (each renews it); everyone else gets 423, except /ping. When
+        the lease has run out and a variant bitstream is still loaded, the next
+        request puts the web demo's bitstream for that K back first.
 """
 import argparse
 import base64
 import ctypes
 import json
 import os
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -36,6 +49,9 @@ FCLK0_MHZ = 50
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_BODY = 4 * 1024 * 1024
 MAX_FRAMES = 2000
+MAX_OPS = 400000
+MAX_LEASE_S = 600
+VARIANT_RE = re.compile(r"^[a-z0-9]{0,12}$")
 
 
 class Board:
@@ -44,6 +60,38 @@ class Board:
         self.overlay = None
         self.mmio = None
         self.k = None
+        self.variant = ""          # "" = the web demo's viterbi_ps7_k{K}.bit
+        self.lease_owner = None
+        self.lease_until = 0.0
+        self.lease_ttl = 0
+        self.regs_last = (None, None)   # (id, answer) of the last /regs call
+
+    # -- lease (validation runs keep everyone else off the PL) -----------------
+    def lease_active(self):
+        return self.lease_owner is not None and time.monotonic() < self.lease_until
+
+    def lease(self, owner, ttl_s, release=False):
+        if self.lease_active() and owner != self.lease_owner:
+            raise PermissionError(f"board is leased to {self.lease_owner}")
+        if release:
+            self.lease_owner = None
+            return 0
+        ttl_s = max(1, min(int(ttl_s), MAX_LEASE_S))
+        self.lease_owner, self.lease_ttl = owner, ttl_s
+        self.lease_until = time.monotonic() + ttl_s
+        return ttl_s
+
+    def renew(self, owner):
+        if self.lease_active() and owner == self.lease_owner:
+            self.lease_until = time.monotonic() + self.lease_ttl
+
+    def restore_if_abandoned(self):
+        """A variant bitstream left behind by a lease that ran out: load the
+        web demo's bitstream for the same K again."""
+        if self.variant and not self.lease_active():
+            k = self.k or 7
+            self.lease_owner = None
+            self.program(k)
 
     # -- low level -----------------------------------------------------------
     def _need(self):
@@ -64,23 +112,70 @@ class Board:
         return [int(v) for v in arr[i:i + n]]
 
     # -- operations (match fb_helpers.tcl) -----------------------------------
-    def program(self, k):
+    def program(self, k, variant=""):
         # Not pynq.Overlay: its .hwh parser can't resolve this design (the
         # frame buffer is RTL outside the block design, behind an exported
         # M_AXI port). Bitstream.download() with no parser just converts
         # .bit -> .bin and hands it to the Linux FPGA manager.
         from pynq import MMIO, Bitstream
         from pynq.ps import Clocks
-        bit = os.path.join(HERE, f"viterbi_ps7_k{int(k)}.bit")
+        if not VARIANT_RE.match(variant):
+            raise ValueError("bad variant name")
+        bit = os.path.join(HERE, f"viterbi_ps7_k{int(k)}{variant}.bit")
         if not os.path.exists(bit):
             raise FileNotFoundError(f"missing {os.path.basename(bit)}")
         self.mmio = None
         self.k = None
+        self.variant = ""
         Bitstream(bit).download()
         Clocks.fclk0_mhz = FCLK0_MHZ     # design is timed for 50 MHz (PYNQ boots at 100)
         self.mmio = MMIO(FB_BASE, FB_SIZE)
         self.k = int(k)
+        self.variant = variant
         return self.rd(0x004)
+
+    def _idx(self, addr, n=1):
+        addr = int(addr)
+        if addr < 0 or addr % 4 or n < 0 or addr + 4 * n > FB_SIZE:
+            raise ValueError(f"address 0x{addr:x} (+{n} words) outside the frame buffer window")
+        return addr // 4
+
+    def regs(self, ops):
+        """Run a list of register operations (see the module docstring)."""
+        self._need()
+        if len(ops) > MAX_OPS:
+            raise ValueError("too many ops")
+        arr = self.mmio.array            # numpy uint32 view; one store or load per word
+        out = []
+        for op in ops:
+            kind = op[0]
+            if kind == "w":
+                arr[self._idx(op[1])] = int(op[2]) & 0xFFFFFFFF
+            elif kind == "wn":
+                i = self._idx(op[1], len(op[2]))
+                for j, v in enumerate(op[2]):
+                    arr[i + j] = int(v) & 0xFFFFFFFF
+            elif kind == "r":
+                n = int(op[2])
+                i = self._idx(op[1], n)
+                out.append([int(v) for v in arr[i:i + n]])
+            elif kind == "wait":
+                i = self._idx(op[1])
+                mask, value = int(op[2]), int(op[3])
+                deadline = time.monotonic() + min(float(op[4]), 60000.0) / 1000.0
+                while True:
+                    v = int(arr[i])
+                    if (v & mask) == value:
+                        out.append([v, 1])
+                        break
+                    if time.monotonic() > deadline:
+                        out.append([v, 0])
+                        break
+            elif kind == "sleep":
+                time.sleep(min(float(op[1]), 5000.0) / 1000.0)
+            else:
+                raise ValueError(f"unknown op {kind!r}")
+        return out
 
     def ping(self):
         return None if self.mmio is None else self.rd(0x004)
@@ -230,15 +325,40 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return self._send(403, {"error": "bad token"})
         path = self.path.split("?")[0]
+        owner = self.headers.get("X-Agent-Owner") or None
         try:
             req = self._body() if method == "POST" else {}
             with board.lock:
                 if method == "GET" and path == "/ping":
-                    return self._send(200, {"ok": True, "status": board.ping(), "k": board.k})
+                    return self._send(200, {"ok": True, "status": board.ping(), "k": board.k,
+                                            "variant": board.variant,
+                                            "lease": board.lease_owner if board.lease_active() else None})
+                if method == "POST" and path == "/lease":
+                    ttl = board.lease(str(req["owner"]), req.get("ttl_s", 120), bool(req.get("release")))
+                    return self._send(200, {"ok": True, "owner": board.lease_owner, "ttl_s": ttl})
+                if board.lease_active():
+                    if owner != board.lease_owner:
+                        return self._send(423, {"error": "board is reserved for a validation run "
+                                                         f"({board.lease_owner}); try again later"})
+                    board.renew(owner)
+                else:
+                    board.restore_if_abandoned()
+                if method == "POST" and path == "/regs":
+                    rid = req.get("id")
+                    if rid is not None and rid == board.regs_last[0]:
+                        return self._send(200, board.regs_last[1])
+                    t0 = time.perf_counter()
+                    res = board.regs(req["ops"])
+                    ans = {"results": res, "ms": (time.perf_counter() - t0) * 1000}
+                    board.regs_last = (rid, ans)
+                    return self._send(200, ans)
                 if method == "GET" and path == "/hwconfig":
                     return self._send(200, {"value": board.hwconfig()})
                 if method == "POST" and path == "/program":
-                    st = board.program(int(req["k"]))
+                    variant = str(req.get("variant") or "")
+                    if variant and not board.lease_active():
+                        raise PermissionError("variant bitstreams need a lease")
+                    st = board.program(int(req["k"]), variant)
                     return self._send(200, {"ok": True, "message": f"OK {st}"})
                 if method == "POST" and path == "/decode":
                     words = [int(w) for w in req["words"]][:64]

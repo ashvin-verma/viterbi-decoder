@@ -3,13 +3,24 @@
 Copy the agent + bitstreams to a PYNQ-Z2 (PYNQ Linux, SD boot) and (re)start it.
 
     python deploy.py [--host 192.168.2.99] [--user xilinx] [--password xilinx]
-                     [--program 7] [--no-bits]
+                     [--program 7] [--no-bits] [--bits 3,5,7,9]
+                     [--backup NAME] [--restore NAME]
+
+--bits      which viterbi_ps7_k<name>.bit to copy from ../vivado_project_ps7
+            (default 3,5,7,9: the web demo's). "--bits 7chip" adds only the
+            chip-configuration bitstream that validate/run_validation.py loads
+            and leaves the web demo's bitstreams on the board as they are.
+--backup    before anything else, copy the board's agent directory to
+            /home/xilinx/NAME (refused if that exists already).
+--restore   copy /home/xilinx/NAME back over the agent directory instead of
+            uploading, then restart the agent.
 
 The agent runs as root (needed for /dev/mem + FPGA manager) via nohup; it is
 not installed as a service, so it stops on reboot. Rerun this to restart it.
 """
 import argparse
 import os
+import socket
 import sys
 import time
 
@@ -28,12 +39,29 @@ def main():
     ap.add_argument("--password", default=os.environ.get("PYNQ_PASSWORD", "xilinx"))
     ap.add_argument("--program", type=int, default=7, help="K to load at startup (0 = none)")
     ap.add_argument("--no-bits", action="store_true", help="only copy agent.py")
+    ap.add_argument("--bits", default="3,5,7,9", help="bitstream names to copy, e.g. 7chip or 3,5,7,9,7chip")
+    ap.add_argument("--backup", metavar="NAME", help="first copy the agent directory to /home/xilinx/NAME")
+    ap.add_argument("--restore", metavar="NAME", help="put /home/xilinx/NAME back instead of uploading")
     args = ap.parse_args()
+    for name in (args.backup, args.restore):
+        if name and not name.replace("_", "").replace("-", "").isalnum():
+            sys.exit(f"bad directory name {name!r}")
 
+    # Connect from this machine's address on the board's subnet, so the
+    # connection uses the direct link even when a VPN claims the route.
+    sock = None
+    try:
+        prefix = args.host.rsplit(".", 1)[0]
+        local = [x for x in socket.gethostbyname_ex(socket.gethostname())[2] if x.rsplit(".", 1)[0] == prefix]
+        if local:
+            sock = socket.create_connection((args.host, 22), timeout=10, source_address=(local[0], 0))
+    except OSError as e:
+        print(f"  (direct connection from the board's subnet failed: {e}; using the default route)")
+        sock = None
     c = paramiko.SSHClient()
     c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     c.connect(args.host, username=args.user, password=args.password, timeout=10,
-              look_for_keys=False, allow_agent=False)
+              look_for_keys=False, allow_agent=False, sock=sock)
 
     def run(cmd, sudo=False, timeout=60):
         if sudo:
@@ -45,21 +73,45 @@ def main():
         out = (o.read() + e.read()).decode(errors="replace").strip()
         return out
 
-    run(f"mkdir -p {REMOTE_DIR}; rm -f {REMOTE_DIR}/*.hwh")
-    sftp = c.open_sftp()
-    files = [(os.path.join(HERE, "agent.py"), "agent.py"),
-             (os.path.join(HERE, "fbloop.c"), "fbloop.c")]
-    if not args.no_bits:
-        for k in (3, 5, 7, 9):
-            bit = os.path.join(PROJ, f"viterbi_ps7_k{k}.bit")
-            if os.path.exists(bit):
-                files.append((bit, f"viterbi_ps7_k{k}.bit"))
-            else:
-                print(f"  (no bitstream for K={k})")
-    for src, name in files:
-        sftp.put(src, f"{REMOTE_DIR}/{name}")
-        print(f"  copied {name} ({os.path.getsize(src) // 1024} KB)")
-    sftp.close()
+    if args.backup:
+        dst = f"/home/{args.user}/{args.backup}"
+        out = run(f"if [ -e {dst} ]; then echo EXISTS; elif [ ! -d {REMOTE_DIR} ]; then echo NOSRC; "
+                  f"else cp -a {REMOTE_DIR} {dst} && echo COPIED && ls -l {dst} && cd {dst} && md5sum *.bit agent.py; fi",
+                  timeout=180)
+        if "COPIED" not in out:
+            print(f"  backup to {dst} not made: {out}")
+            c.close()
+            sys.exit(1)
+        print(f"  backup: {REMOTE_DIR} -> {dst}")
+        print("    " + out.replace(chr(10), chr(10) + "    "))
+
+    if args.restore:
+        src = f"/home/{args.user}/{args.restore}"
+        run("pkill -f 'viterbi_agent/agent.py' || true", sudo=True)
+        out = run(f"[ -d {src} ] && cp -a {src}/. {REMOTE_DIR}/ && echo RESTORED", sudo=True, timeout=180)
+        if "RESTORED" not in out:
+            print(f"  restore from {src} failed: {out}")
+            c.close()
+            sys.exit(1)
+        print(f"  restored {REMOTE_DIR} from {src}")
+    else:
+        run(f"mkdir -p {REMOTE_DIR}; rm -f {REMOTE_DIR}/*.hwh")
+        sftp = c.open_sftp()
+        files = [(os.path.join(HERE, "agent.py"), "agent.py"),
+                 (os.path.join(HERE, "fbloop.c"), "fbloop.c")]
+        if not args.no_bits:
+            for k in [n.strip() for n in args.bits.split(",") if n.strip()]:
+                bit = os.path.join(PROJ, f"viterbi_ps7_k{k}.bit")
+                if os.path.exists(bit):
+                    files.append((bit, f"viterbi_ps7_k{k}.bit"))
+                else:
+                    print(f"  (no bitstream viterbi_ps7_k{k}.bit)")
+        for src, name in files:
+            # upload beside the target, then rename: the agent never sees half a file
+            sftp.put(src, f"{REMOTE_DIR}/{name}.part")
+            sftp.posix_rename(f"{REMOTE_DIR}/{name}.part", f"{REMOTE_DIR}/{name}")
+            print(f"  copied {name} ({os.path.getsize(src) // 1024} KB)")
+        sftp.close()
 
     # Build the C frame loop on the board (the agent falls back to Python without it).
     out = run(f"cd {REMOTE_DIR} && gcc -O2 -Wall -shared -fPIC -o libfbloop.so fbloop.c && echo built")
