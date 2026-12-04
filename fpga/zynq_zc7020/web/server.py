@@ -53,19 +53,26 @@ ADDR_IN_BASE   = FB_BASE + 0x400
 ADDR_OUT_BASE  = FB_BASE + 0x800
 
 # K configurations: K -> {G0 (octal), G1 (octal), D (traceback depth), label}
+# G0/G1 are masks on the encoder register {state, bit_in} with the new bit in
+# the LSB, the convention of the RTL (expected_bits.v). For K=7 the CCSDS
+# generators 171/133 read 117/155 that way; that is what the chip has
+# (src/project.v) and what K=7 bitstreams are built with since the chip fix.
+# Bitstreams built before it have 171/133 as masks (the time-reversed code):
+# sync_code_from_hw() takes G0, G1 and D from the loaded bitstream's HW_CONFIG
+# register, so both kinds decode.
 K_CONFIGS = {
     3: {"G0": 0o7,   "G1": 0o5,   "D": 12, "label": "K=3 (Minimal)"},
     5: {"G0": 0o23,  "G1": 0o35,  "D": 24, "label": "K=5 (Moderate)"},
-    7: {"G0": 0o171, "G1": 0o133, "D": 42, "label": "K=7 (NASA Standard)"},
+    7: {"G0": 0o117, "G1": 0o155, "D": 42, "label": "K=7 (NASA Standard)"},
     9: {"G0": 0o561, "G1": 0o753, "D": 60, "label": "K=9 (IS-95/3GPP, 256 states)"},
 }
 
 # Active decoder parameters (default K=7)
 K = 7
-G0 = 0o171
-G1 = 0o133
+G0 = K_CONFIGS[7]["G0"]
+G1 = K_CONFIGS[7]["G1"]
 M = K - 1
-D = 42
+D = K_CONFIGS[7]["D"]
 
 
 def set_k(new_k):
@@ -77,6 +84,28 @@ def set_k(new_k):
     G1 = cfg["G1"]
     M = K - 1
     D = cfg["D"]
+
+
+def sync_code_from_hw(k, fpga_ref):
+    """After loading K's bitstream: encode and decode with the generators and
+    traceback depth that bitstream reports (HW_CONFIG), so the software side
+    cannot disagree with the hardware. Bitstreams without the register, or
+    reporting another K, leave the table as it is."""
+    try:
+        hw = fpga_ref.hw_config()
+    except Exception:
+        hw = None
+    if not hw or hw["k"] != k or k not in K_CONFIGS:
+        return False
+    cfg = K_CONFIGS[k]
+    new = {"G0": hw["g0"], "G1": hw["g1"], "D": hw["d"]}
+    if any(cfg[key] != val for key, val in new.items()):
+        logging.getLogger(__name__).info(
+            "K=%d: bitstream has G0=%o G1=%o (octal) D=%d, using those", k, hw["g0"], hw["g1"], hw["d"])
+        cfg.update(new)
+    if k == K:
+        set_k(k)
+    return True
 
 
 def bit_file_for_k(k):
@@ -1066,6 +1095,7 @@ def _ensure_k(job, k):
     if not ok:
         raise RuntimeError(f"Programming failed: {msg}")
     _current_fpga_k = k
+    sync_code_from_hw(k, fpga)
     log_activity("programmed", f"K={k}")
 
 
@@ -1336,6 +1366,8 @@ def api_program():
     if not USE_FPGA:
         return jsonify({"success": False, "message": "Software-only mode"})
     success, msg = fpga.program(bit_file_for_k(K))
+    if success:
+        sync_code_from_hw(K, fpga)
     return jsonify({"success": success, "message": msg})
 
 
@@ -1368,6 +1400,7 @@ def api_switch_k():
                     "message": f"K switched to {new_k} but FPGA programming failed: {msg}",
                     "k": K, "mode": "FPGA",
                 })
+            sync_code_from_hw(new_k, fpga)
             return jsonify({
                 "success": True,
                 "message": f"Switched to K={new_k} and reprogrammed FPGA",
