@@ -104,6 +104,11 @@ def main():
                 bit = os.path.join(PROJ, f"viterbi_ps7_k{k}.bit")
                 if os.path.exists(bit):
                     files.append((bit, f"viterbi_ps7_k{k}.bit"))
+                    note = os.path.join(PROJ, f"viterbi_ps7_k{k}.txt")
+                    if k == "7" and os.path.exists(note) and "g0=79" in open(note).read().split():
+                        print("  NOTE: this viterbi_ps7_k7.bit has the generators 117/155 (CCSDS order, like the")
+                        print("        chip). The web server must take G0/G1 from the bitstream (sync_code_from_hw")
+                        print("        in web/server.py); one that still encodes K=7 with 171/133 will not decode it.")
                 else:
                     print(f"  (no bitstream viterbi_ps7_k{k}.bit)")
         for src, name in files:
