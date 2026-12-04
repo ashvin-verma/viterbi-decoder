@@ -292,6 +292,8 @@ async def test_ccsds_tx_punctured_dump_for_ots_decoder(dut):
 
 # ------------------- transmitter -> decoder (loopback) -------------------
 DEC_D = 32          # decoder traceback depth (project.v D_TB)
+# The transmitter is K=7 whatever the testbench builds the decoder as (TB_K).
+DEC_K = int(os.environ.get("TB_K", "7"))
 
 
 def _stream_bits(frames, rand_en, rs=False):
@@ -339,6 +341,9 @@ async def _decode_mode0(dut, syms):
 async def _loopback(dut, frames, rand_en, rs, check_to):
     """Transmit at rate 1/2, leave TX (no rst_n), and decode the captured symbols
     in Mode 0 as the datasheet says: ui_in[2] = G1, ui_in[1] = NOT G2_inv."""
+    if DEC_K != 7:
+        dut._log.info("Loopback needs the K=7 decoder; this build has K=%d: nothing checked", DEC_K)
+        return
     got = await _run(dut, frames, rand_en=rand_en, bypass=0, rs=rs)
     await FallingEdge(dut.clk)
     dut.ui_in.value = 0          # transmitter off, Mode 0
