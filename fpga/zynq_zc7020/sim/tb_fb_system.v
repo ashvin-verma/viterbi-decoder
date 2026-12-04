@@ -3,8 +3,9 @@
 // System-level sim wrapper: AXI frame buffer + TT decoder (with debug taps)
 // + BER tester, wired exactly as in top_ps7.v minus the PS7.
 module tb_fb_system #(
-    parameter K = 7, parameter D = 42, parameter G0 = 121, parameter G1 = 91,
-    parameter LANES = 2
+    parameter K = 7, parameter D = 42, parameter G0 = 79, parameter G1 = 109,
+    parameter LANES = 2, parameter BER_WM = 8, parameter BER_TXPAR = 0,
+    parameter VARIANT = 0
 ) (
     input  wire        clk,
     input  wire        resetn,
@@ -29,7 +30,31 @@ module tb_fb_system #(
     wire ber_wr_en; wire [4:0] ber_wr_addr, ber_rd_addr; wire [31:0] ber_wr_data, ber_rd_data;
     wire l0, l1, l2;
 
-    viterbi_axi_framebuf #(.HW_CONFIG({2'b01, HG1, HG0, HD, HK})) u_fb (
+    function integer min_wm(input integer k, input integer rate);
+        integer w;
+        begin
+            min_wm = 1;
+            for (w = 1; w < 16; w = w + 1)
+                if ((1 << w) <= rate * k) min_wm = w + 1;
+        end
+    endfunction
+`ifdef VITERBI_DBG
+    localparam [3:0] FWM = min_wm(K, 2) + 1;
+    localparam       FDBG = 1'b1;
+`else
+    localparam [3:0] FWM = min_wm(K, 2);
+    localparam       FDBG = 1'b0;
+`endif
+    localparam [7:0] FLANES = LANES;
+    localparam [3:0] FBWM = BER_WM;
+    localparam       FTXPAR = (BER_TXPAR != 0);
+    localparam [7:0] FVAR = VARIANT;
+
+    viterbi_axi_framebuf #(
+        .HW_CONFIG({2'b01, HG1, HG0, HD, HK}),
+        .FEATURES ({FVAR, 3'd0, FTXPAR, FBWM, FLANES, FWM, 2'd0, FDBG, 1'b1}),
+        .SRC_ID   (32'h51A0_0000)
+    ) u_fb (
         .S_AXI_ACLK(clk), .S_AXI_ARESETN(resetn),
         .S_AXI_AWADDR(awaddr), .S_AXI_AWPROT(3'b0), .S_AXI_AWVALID(awvalid), .S_AXI_AWREADY(awready),
         .S_AXI_WDATA(wdata), .S_AXI_WSTRB(wstrb), .S_AXI_WVALID(wvalid), .S_AXI_WREADY(wready),
@@ -45,11 +70,23 @@ module tb_fb_system #(
 
     tt_um_ashvin_viterbi #(.K(K), .D_TB(D), .RATE(2), .G0_OCT(G0), .G1_OCT(G1), .G2_OCT(0)) u_tt (
         .ui_in(ui), .uo_out(uo), .uio_in(uio_i), .uio_out(uio_o), .uio_oe(uio_oe),
-        .ena(1'b1), .clk(clk), .rst_n(tt_rst_n),
-        .dbg_sweep(dbg_sweep), .dbg_idx(dbg_idx), .dbg_pm(dbg_pm),
-        .dbg_surv(dbg_surv), .dbg_commit(dbg_commit), .dbg_best(dbg_best));
+        .ena(1'b1), .clk(clk), .rst_n(tt_rst_n)
+`ifdef VITERBI_DBG
+        , .dbg_sweep(dbg_sweep), .dbg_idx(dbg_idx), .dbg_pm(dbg_pm)
+        , .dbg_surv(dbg_surv), .dbg_commit(dbg_commit), .dbg_best(dbg_best)
+`endif
+        );
+`ifndef VITERBI_DBG
+    assign dbg_sweep = 1'b0;
+    assign dbg_surv = 1'b0;
+    assign dbg_commit = 1'b0;
+    assign dbg_idx = {(K-1){1'b0}};
+    assign dbg_best = {(K-1){1'b0}};
+    assign dbg_pm = 8'd0;
+`endif
 
-    ber_tester #(.K(K), .D(D), .G0_OCT(G0), .G1_OCT(G1), .LANES(LANES)) u_ber (
+    ber_tester #(.K(K), .D(D), .G0_OCT(G0), .G1_OCT(G1), .LANES(LANES),
+                 .WM(BER_WM), .TX_PAR(BER_TXPAR)) u_ber (
         .clk(clk), .rst_n(resetn), .wr_en(ber_wr_en), .wr_addr(ber_wr_addr), .wr_data(ber_wr_data),
         .rd_addr(ber_rd_addr), .rd_data(ber_rd_data));
 endmodule

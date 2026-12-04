@@ -153,6 +153,7 @@ add_files -norecurse [list \
 add_files -norecurse [list \
     "$fpga_src/top_ps7.v"              \
     "$fpga_src/viterbi_axi_framebuf.v" \
+    "$fpga_src/fb_tx_engine.v"         \
     "$fpga_src/ber_tester.v"           \
 ]
 
