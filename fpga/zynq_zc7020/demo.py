@@ -31,10 +31,13 @@ BIT_FILE = os.path.join(os.path.dirname(__file__), "vivado_project_ps7", "viterb
 GPIO_OUT_BASE = 0x41200000  # 16-bit output: [7:0]=ui_in, [15:8]=uio_in
 GPIO_IN_BASE  = 0x41210000  # 16-bit input:  [7:0]=uo_out, [15:8]=uio_out
 
-# K=7 NASA polynomials (octal)
+# K=7 NASA/CCSDS polynomials 171/133 as the RTL takes them: masks on
+# {state, bit_in} with the new bit in the LSB, where they read 117/155 octal
+# (the chip's and the K=7 bitstreams' generators; bitstreams built before the
+# chip fix 3afd32b had 171/133 as masks, the time-reversed code).
 K = 7
-G0 = 0o171  # 0x79 = 1111001
-G1 = 0o133  # 0x5B = 1011011
+G0 = 0o117  # 0x4F = 1001111
+G1 = 0o155  # 0x6D = 1101101
 
 
 # =========================================================================

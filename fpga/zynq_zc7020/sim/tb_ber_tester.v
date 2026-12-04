@@ -4,8 +4,8 @@ module tb_ber_tester;
 `ifndef TB_K
   `define TB_K 7
   `define TB_D 42
-  `define TB_G0 121
-  `define TB_G1 91
+  `define TB_G0 79
+  `define TB_G1 109
 `endif
 `ifndef TB_LANES
   `define TB_LANES 2

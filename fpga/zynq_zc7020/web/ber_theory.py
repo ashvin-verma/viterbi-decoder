@@ -118,6 +118,6 @@ def theory_curves(k, g0, g1, lo=0.0, hi=10.0, step=0.25):
 
 
 if __name__ == "__main__":
-    for k, g0, g1 in ((3, 0o7, 0o5), (5, 0o23, 0o35), (7, 0o171, 0o133), (9, 0o561, 0o753)):
+    for k, g0, g1 in ((3, 0o7, 0o5), (5, 0o23, 0o35), (7, 0o117, 0o155), (9, 0o561, 0o753)):
         d_free, spec = distance_spectrum(k, g0, g1, extra=4)
         print(f"K={k}: d_free={d_free} B_d={spec}")
