@@ -92,6 +92,7 @@ module tb ();
   // Values are those before the clock edge.
   // ---------------------------------------------------------------------
   reg  [31:0] core_check_errors = 0;
+  reg         core_check_off = 0;      // set by the test that upsets registers
   reg  [15:0] chk_ptr_q = 0, chk_ptr_start = 0;
   reg         chk_strobe_q = 0, chk_rst_q = 1;
   reg  [31:0] chk_starts = 0, chk_bits = 0, chk_syms = 0, chk_moves = 0;
@@ -102,7 +103,7 @@ module tb ();
                            dut.viterbi_core_inst.surv_wr_strobe;
 
   task core_check_fail(input [8*56-1:0] what);
-    begin
+    if (!core_check_off) begin
       core_check_errors = core_check_errors + 1;
       if (core_check_errors <= 10)
         $display("CORE CHECK FAILED at %0t: %0s", $time, what);
@@ -134,9 +135,9 @@ module tb ();
         core_check_fail("row pointer moved during a burst");
       // A burst starts in WRITE, with the traceback idle.
       if (dut.viterbi_core_inst.tb_start) begin
-        if (chk_busy || dut.viterbi_core_inst.u_tb.fsm != 0)
+        if (chk_busy)
           core_check_fail("tb_start while a burst is running");
-        if (dut.viterbi_core_inst.state != 4)
+        if (!dut.viterbi_core_inst.st_write)
           core_check_fail("tb_start outside WRITE");
         chk_ptr_start <= chk_ptr;
         chk_starts    <= chk_starts + 1;

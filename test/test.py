@@ -1709,3 +1709,248 @@ async def test_core_overlap_checks(dut):
     n = int(dut.core_check_errors.value)
     assert n == 0, f"{n} core check violations (see CORE CHECK FAILED lines in the log)"
     dut._log.info("Core overlap checks PASSED (0 violations)")
+
+
+# ===========================================================================
+# Register upsets: no value of a control register may need a reset to leave
+# ===========================================================================
+# RTL only. The registers below are set, in the middle of a stream and without
+# reset, to values they cannot reach by themselves, or simply flipped. An upset
+# may cost decoded bits or shift the stream; what it must not do is stop the
+# decoder, or leave it decoding wrongly once the survivor rows written around
+# the upset have been replaced. Runs after test_core_overlap_checks: the checks
+# in tb.v describe fault-free operation and are switched off here.
+#
+# Not in the ICG=1 build: an upset can move the row pointer in the same clock
+# as a write strobe changes, which puts a zero-width pulse on a row's latch
+# enables. The mux2 model there is a combinational loop without delay and can
+# answer such a pulse by oscillating in zero time, which hangs the simulator.
+# (A chip just writes that row wrongly; it is replaced within D symbols.)
+ICG_BUILD = os.environ.get("ICG", "") == "1"
+
+async def _upset_stream(dut, symbols, decoded, st):
+    """Valid held high: every symbol is taken on the first edge the core is
+    ready. Fails if the core stops taking symbols or stops giving bits."""
+    i = 0
+    stall = 0
+    quiet = 0
+    # No bits for as long as the warm-up count takes to come round (it is one
+    # bit wider than a row index) is the longest silence an upset may cause.
+    quiet_max = ((2 << (D - 1).bit_length()) + 8) * (S + D + 20)
+    _set_rx_sym(dut, symbols[0])
+    _set_rx_sym_valid(dut, 1)
+    while i < len(symbols):
+        await RisingEdge(dut.clk)
+        if _get_dec_bit_valid(dut):
+            decoded.append(_get_dec_bit(dut))
+            quiet = 0
+        else:
+            quiet += 1
+            assert quiet < quiet_max, \
+                f"decoder stopped giving bits after {len(decoded)} (last upset: {st['what']})"
+        if _get_rx_sym_ready(dut):
+            i += 1
+            stall = 0
+            st["sent"] = i
+            if i < len(symbols):
+                _set_rx_sym(dut, symbols[i])
+        else:
+            stall += 1
+            assert stall < 6 * (S + D + 20), \
+                f"decoder stopped taking symbols after {i} (last upset: {st['what']})"
+    _set_rx_sym_valid(dut, 0)
+    for _ in range(2 * (S + D + 20)):
+        await RisingEdge(dut.clk)
+        if _get_dec_bit_valid(dut):
+            decoded.append(_get_dec_bit(dut))
+
+
+@cocotb.test()
+async def test_upset_recovery(dut):
+    """RTL only: after any upset of a control register the decoder goes on by
+    itself, without reset: it keeps taking symbols and decodes correctly again
+    (possibly shifted) within a few traceback depths."""
+    clock = Clock(dut.clk, 10, unit="ns")
+    cocotb.start_soon(clock.start())
+    if GL_TEST or ICG_BUILD:
+        await ClockCycles(dut.clk, 2)
+        dut._log.info("Plain RTL build only (see the note above this test): nothing checked")
+        return
+    dut.core_check_off.value = 1
+    await _reset(dut)
+    core = dut.dut.viterbi_core_inst
+    tb = core.u_tb
+    rows = D - M
+    no_row = (1 << max(1, (rows - 1).bit_length())) - 1     # all ones: not a row unless rows is 2^n
+
+    def val(h):
+        return int(h.value)
+
+    # Signals read after a clock edge still show the cycle that just ended; a
+    # value written here replaces what that edge clocked in. So each condition
+    # describes the cycle before the upset.
+    in_sweep = lambda i: val(core.st_sweep) and val(core.sweep_idx) == i
+    in_burst = lambda: val(tb.busy) and not val(tb.oldest_row)
+    no_burst = lambda: not val(tb.busy) and not val(core.tb_start)
+    # (what, condition, register, value or None to invert it)
+    upsets = [
+        ("sweep state lost mid-sweep",          lambda: in_sweep(S // 2),     core.st_sweep,      0),
+        ("commit state during a sweep",         lambda: in_sweep(S // 4),     core.st_commit,     1),
+        ("write state during a sweep",          lambda: in_sweep(1),          core.st_write,      1),
+        ("init state during a sweep",           lambda: in_sweep(S // 2),     core.st_init,       1),
+        ("commit state lost",                   lambda: val(core.sweep_end) and val(core.commit_ok),
+                                                                              core.st_commit,     0),
+        ("traceback dropped mid-burst",         in_burst,                     tb.busy,            0),
+        ("traceback out of nowhere",            no_burst,                     tb.busy,            1),
+        ("row pointer off the rows in a burst", in_burst,                     core.u_surv.wr_ptr, no_row),
+        ("row pointer off the rows, no burst",  no_burst,                     core.u_surv.wr_ptr, no_row),
+        ("traceback row off the rows",          in_burst,                     tb.tb_time,         no_row),
+        ("pending row advance lost",            lambda: val(core.adv_pend) and in_burst(),
+                                                                              core.adv_pend,      0),
+        ("row advance out of nowhere",          lambda: not val(core.adv_pend) and not val(core.accept_sym),
+                                                                              core.adv_pend,      1),
+        ("sweep index flipped",                 lambda: in_sweep(1),          core.sweep_idx,     2 ^ (S // 2)),
+        ("warm-up flag lost",                   lambda: in_sweep(1),          core.tb_warmed_up,  0),
+        ("warm-up count flipped",               lambda: in_sweep(1),          core.warm_cnt,      None),
+    ]
+
+    gap = 8 * D                       # symbols between upsets
+    win = 2 * D                       # decoded bits checked just before the next upset
+    rng = random.Random(7300 + K)
+    N = gap * (len(upsets) + 1)
+    info = [rng.randint(0, 1) for _ in range(N)]
+    symbols = conv_encode(info)
+
+    decoded = []
+    st = {"sent": 0, "what": "none"}
+    sender = cocotb.start_soon(_upset_stream(dut, symbols, decoded, st))
+    marks = []                        # decoded-bit count when each upset went in
+    for k, (what, cond, sig, value) in enumerate(upsets):
+        while st["sent"] < gap * (k + 1):
+            await RisingEdge(dut.clk)
+        for _ in range(4 * (S + D + 20)):
+            await RisingEdge(dut.clk)
+            if cond():
+                break
+        else:
+            raise AssertionError(f"never saw the condition for: {what}")
+        marks.append(len(decoded))
+        st["what"] = what
+        if value is None:
+            value = val(sig) ^ ((1 << len(sig)) - 1)
+        dut._log.info(f"upset {k + 1}: {what}, after {len(decoded)} bits")
+        sig.value = value
+    await sender
+
+    # Before each upset (and at the end) the last `win` decoded bits must be
+    # the information bits at one shift; shifts add up over the upsets.
+    span = 80 * len(upsets)
+    ends = marks[1:] + [len(decoded)]
+    shifts = []
+    for k, end in enumerate(ends):
+        what = upsets[k][0]
+        got = decoded[end - win:end]
+        fits = [o for o in range(-span, span + 1)
+                if end - win + o >= 0 and info[end - win + o:end + o] == got]
+        assert fits, f"not decoding correctly again {gap - win} symbols after: {what}"
+        shifts.append(fits[0])
+    first = decoded[:marks[0]]
+    assert first == info[:marks[0]], "errors before the first upset"
+    dut._log.info(f"Upset recovery PASSED: {len(upsets)} upsets, no reset, "
+                  f"stream shift after each: {shifts}")
+
+    # leave the checks as the other tests expect them
+    await _reset(dut)
+    dut.core_check_off.value = 0
+
+
+@cocotb.test()
+async def test_upset_recovery_mode1(dut):
+    """RTL only: an upset of the Mode 1 unpacker costs symbols, not the link:
+    it goes on asking for bytes and the decoder locks on again."""
+    clock = Clock(dut.clk, 10, unit="ns")
+    cocotb.start_soon(clock.start())
+    if GL_TEST:
+        await ClockCycles(dut.clk, 2)
+        dut._log.info("Gate level: registers have other names, nothing checked")
+        return
+    dut.core_check_off.value = 1
+    await _m1_reset(dut)
+    unp = dut.dut.gen_unp_r2.sym_unpacker_inst
+
+    def val(h):
+        return int(h.value)
+
+    # (what, condition in the cycle before, value for has_data)
+    upsets = [
+        ("byte cut short (has_data cleared)",     lambda: val(unp.has_data) and val(unp.sym_count) == 1, 0),
+        ("symbols out of nowhere (has_data set)", lambda: not val(unp.has_data),                         1),
+        ("byte cut short at its last symbol",     lambda: val(unp.has_data) and val(unp.sym_count) == 3, 0),
+    ]
+    gap = 2 * D                       # bytes between upsets (8*D symbols)
+    win = 2 * D                       # decoded bits checked just before the next upset
+    rng = random.Random(7400 + K)
+    nbytes = gap * (len(upsets) + 1)
+    info = [rng.randint(0, 1) for _ in range(4 * nbytes)]
+    data = _pack_symbols_to_bytes(conv_encode(info)[:4 * nbytes])
+
+    async def read_byte():
+        _m1_set_read_en(dut, 1)
+        await RisingEdge(dut.clk)
+        out.append(_safe_int(dut.uio_out.value) & 0xFF)
+        _m1_set_read_ack(dut, 1)
+        await RisingEdge(dut.clk)
+        _m1_set_read_ack(dut, 0)
+        _m1_set_read_en(dut, 0)
+        await RisingEdge(dut.clk)
+
+    out = []
+    marks = []                        # decoded-bit count when each upset went in
+    what = "none"
+    sent = 0
+    idle = 0
+    while sent < nbytes:
+        k = len(marks)
+        if k < len(upsets) and sent >= gap * (k + 1) and upsets[k][1]():
+            what = upsets[k][0]
+            marks.append(8 * len(out))
+            unp.has_data.value = upsets[k][2]
+        if _m1_get_byte_out_valid(dut):
+            await read_byte()
+        elif _m1_get_byte_in_ready(dut):
+            dut.uio_in.value = data[sent]
+            _m1_set_byte_valid(dut, 1)
+            await RisingEdge(dut.clk)
+            _m1_set_byte_valid(dut, 0)
+            sent += 1
+            idle = 0
+            await RisingEdge(dut.clk)
+        else:
+            await RisingEdge(dut.clk)
+            idle += 1
+            assert idle < 12 * (S + D + 20), \
+                f"unpacker stopped asking for bytes after {sent} (last upset: {what})"
+    assert len(marks) == len(upsets), f"never saw the condition for: {upsets[len(marks)][0]}"
+    for _ in range(6 * (S + D + 20)):
+        if _m1_get_byte_out_valid(dut):
+            await read_byte()
+        else:
+            await RisingEdge(dut.clk)
+
+    decoded = _unpack_output_bytes_to_bits(out)
+    span = 16 * len(upsets)
+    ends = marks[1:] + [len(decoded)]
+    shifts = []
+    for k, end in enumerate(ends):
+        got = decoded[end - win:end]
+        fits = [o for o in range(-span, span + 1)
+                if end - win + o >= 0 and info[end - win + o:end + o] == got]
+        assert fits, f"not decoding correctly again after: {upsets[k][0]}"
+        shifts.append(fits[0])
+    assert decoded[:marks[0]] == info[:marks[0]], "errors before the first upset"
+    dut._log.info(f"Mode 1 upset recovery PASSED: {len(upsets)} upsets, no reset, "
+                  f"stream shift after each: {shifts}")
+
+    _m1_set_byte_valid(dut, 0)
+    await _reset(dut)
+    dut.core_check_off.value = 0

@@ -33,8 +33,8 @@ module traceback_v2 #(
 
     localparam int TIME_W  = (D>1)?$clog2(D):1;
 
-    typedef enum logic [1:0] { TB_IDLE, TB_PRIME, TB_RUN } tb_e;
-    tb_e fsm;
+    // busy is the only state. It is one flop, so it has no value to get lost
+    // in: an upset starts a burst that then ends like any other, or drops one.
 
     // Prev time index (wrap)
     wire [TIME_W-1:0] time_prev =
@@ -42,7 +42,9 @@ module traceback_v2 #(
 
     // The rows are a ring, so the oldest row is the one just after the newest:
     // the burst has read all D rows when the next step back would land on
-    // start_time again. No step counter needed.
+    // start_time again. No step counter needed. From any tb_time the walk
+    // gets there within 2^TIME_W + D steps, provided start_time names a row
+    // (the core's row pointer does, see survivor_latch).
     wire oldest_row = (time_prev == start_time);
 
     // State predecessor given bit (shift-in at MSB)
@@ -52,7 +54,6 @@ module traceback_v2 #(
 
     always_ff @(posedge clk or posedge rst) begin
         if (rst) begin
-            fsm           <= TB_IDLE;
             busy          <= 1'b0;
             tb_time       <= '0;
             tb_state      <= '0;
@@ -62,28 +63,17 @@ module traceback_v2 #(
             // default outputs
             dec_bit_valid <= 1'b0;
 
-            unique case (fsm)
-            TB_IDLE: begin
-                busy <= 1'b0;
+            if (!busy) begin
                 if (start) begin
                     busy     <= 1'b1;
                     tb_time  <= start_time;
                     tb_state <= force_state0 ? '0 : start_state;
-                    fsm      <= TB_PRIME;      // allow 1 cycle for first surv read
                 end
-            end
-
-            TB_PRIME: begin
-                // tb_surv_bit is now valid for (tb_time, tb_state).
-                // Take the first traceback step using the combinational read.
-                tb_state <= pred_state(tb_state, tb_surv_bit);
-                tb_time  <= time_prev;
-                fsm      <= TB_RUN;
-            end
-
-            TB_RUN: begin
-                // Step one time back using combinational survivor read
-                // (tb_surv_bit reflects current tb_time/tb_state registered values)
+            end else begin
+                // Step one row back using the combinational survivor read:
+                // tb_surv_bit is the decision at (tb_time, tb_state). In the
+                // first cycle of a burst that is the newest row, and
+                // oldest_row is false there (D >= 2).
                 tb_state <= pred_state(tb_state, tb_surv_bit);
                 tb_time  <= time_prev;
 
@@ -91,12 +81,8 @@ module traceback_v2 #(
                     dec_bit       <= tb_surv_bit;   // decision at the oldest row
                     dec_bit_valid <= 1'b1;
                     busy          <= 1'b0;
-                    fsm           <= TB_IDLE;
                 end
             end
-
-            default: fsm <= TB_IDLE;
-            endcase
         end
     end
 

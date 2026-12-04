@@ -47,9 +47,17 @@ module survivor_latch #(
     output wire              surv_bit
 );
 
+  // wr_ptr only ever holds 0..D-1. Where D is not a power of two, an upset can
+  // leave it on a value that is no row. The traceback would then never find
+  // its oldest row (it walks the ring until the step back lands on wr_ptr),
+  // stay busy for good, and with that keep the core from moving the pointer.
+  // So such a value goes back to row 0 at once, whatever else is going on;
+  // D symbols later every row has been written again.
+  wire ptr_bad = (wr_ptr > TIME_W'(D - 1));
+
   always_ff @(posedge clk) begin
-    if (rst)          wr_ptr <= '0;
-    else if (advance) wr_ptr <= (wr_ptr == TIME_W'(D - 1)) ? '0 : wr_ptr + 1'b1;
+    if (rst || ptr_bad) wr_ptr <= '0;
+    else if (advance)   wr_ptr <= (wr_ptr == TIME_W'(D - 1)) ? '0 : wr_ptr + 1'b1;
   end
 
   wire [D-1:0] row_sel = D'(1) << wr_ptr;

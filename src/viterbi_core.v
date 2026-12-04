@@ -63,13 +63,21 @@ module tt_um_viterbi_core #(
     localparam int TIME_W       = (ROWS>1) ? $clog2(ROWS) : 1;   // circular index width
     localparam int WARM_W       = ((D>1) ? $clog2(D) : 1) + 1;
 
-    typedef enum logic [2:0] { ST_IDLE, ST_INIT, ST_SWEEP, ST_COMMIT, ST_WRITE, ST_WAIT } fsm_e;
-    fsm_e state, state_n;
+    // Control state: IDLE -(symbol)-> INIT -> SWEEP (S cycles) [-> WAIT] ->
+    // COMMIT -> WRITE -> IDLE. One flop per state except IDLE, which is "no
+    // flop set". So every value of the register is a state, or several states
+    // at once that each run on and out by themselves (nothing enters while any
+    // is set): a register upset costs some symbols but cannot strand the
+    // machine. A one-hot register with a flop for IDLE can be left with no
+    // flop set and no way out, and that is what synthesis makes of an enum:
+    // the default arm of a case does not survive FSM extraction.
+    logic st_init, st_sweep, st_wait, st_commit, st_write;
+    wire  st_idle = !(st_init || st_sweep || st_wait || st_commit || st_write);
 
     // The traceback of symbol t runs during the sweep of symbol t+1. It takes
     // ROWS cycles and that sweep S: if ROWS <= S the burst is over, and the
     // row pointer has moved on (see adv_pend), before the sweep ends, whenever
-    // the next symbol arrives. Otherwise the sweep waits in ST_WAIT for both.
+    // the next symbol arrives. Otherwise the sweep waits in WAIT for both.
     localparam bit TB_FITS = (ROWS <= S);
 
     // Latches / indices
@@ -135,34 +143,30 @@ module tt_um_viterbi_core #(
     //   * The start state was loaded when the burst began, a cycle or more
     //     before a symbol can be taken (tb_start is high in WRITE; the term
     //     below repeats that).
-    assign rx_sym_ready = (state == ST_IDLE) && !tb_start;
+    assign rx_sym_ready = st_idle && !tb_start;
     assign accept_sym   = rx_sym_valid && rx_sym_ready;
     assign commit_ok    = TB_FITS || (!tb_busy && !adv_pend);
     assign last_idx     = (sweep_idx == S-1);
     assign pm_wr_en     = pm_vld_q;   // ACS result is written one cycle later (see pm_q)
-    assign pm_rd_shift  = (state == ST_SWEEP) && sweep_idx[0];  // next predecessor pair
-    assign swap_banks   = (state == ST_COMMIT);
+    assign pm_rd_shift  = st_sweep && sweep_idx[0];  // next predecessor pair
+    assign swap_banks   = st_commit;
 
-    // FSM
+    // FSM (see st_idle above for the coding)
+    wire sweep_end = (st_sweep && last_idx) || st_wait;   // all S states done
     always_ff @(posedge clk or posedge rst) begin
-        if (rst) state <= ST_IDLE;
-        else     state <= state_n;
-    end
-
-    always_comb begin
-        state_n = state;
-        unique case (state)
-            ST_IDLE  : if (accept_sym)             state_n = ST_INIT;
-            ST_INIT  :                              state_n = ST_SWEEP;   // 1-cycle init pulse
-            ST_SWEEP : if (last_idx) begin
-                           if (commit_ok)          state_n = ST_COMMIT;
-                           else                    state_n = ST_WAIT;    // never if TB_FITS
-                       end
-            ST_WAIT  : if (commit_ok)              state_n = ST_COMMIT;
-            ST_COMMIT:                              state_n = ST_WRITE;
-            ST_WRITE :                              state_n = ST_IDLE;    // survivor row latched; its traceback starts
-            default  :                              state_n = ST_IDLE;
-        endcase
+        if (rst) begin
+            st_init   <= 1'b0;
+            st_sweep  <= 1'b0;
+            st_wait   <= 1'b0;
+            st_commit <= 1'b0;
+            st_write  <= 1'b0;
+        end else begin
+            st_init   <= accept_sym;                          // IDLE -> INIT, a 1-cycle init pulse
+            st_sweep  <= st_init || (st_sweep && !last_idx);
+            st_wait   <= sweep_end && !commit_ok;             // never if TB_FITS
+            st_commit <= sweep_end && commit_ok;
+            st_write  <= st_commit;                           // survivor row latched; its traceback starts
+        end
     end
 
     // Capture symbol at accept
@@ -175,14 +179,14 @@ module tt_um_viterbi_core #(
     always_ff @(posedge clk or posedge rst) begin
         if (rst) sweep_idx <= '0;
         else if (accept_sym) sweep_idx <= '0;
-        else if (state==ST_SWEEP && !last_idx) sweep_idx <= sweep_idx + 1'b1;
+        else if (st_sweep && !last_idx) sweep_idx <= sweep_idx + 1'b1;
     end
 
     // Survivor row: shift register, decision j ends at bit j after S shifts.
     // Stable from the last SWEEP edge until the next symbol's SWEEP, which
     // brackets the latch-array write strobe by at least a cycle on each side.
     always_ff @(posedge clk) begin
-        if (state==ST_SWEEP) surv_row <= {surv_sel, surv_row[S-1:1]};
+        if (st_sweep) surv_row <= {surv_sel, surv_row[S-1:1]};
     end
 
     // Survivor write strobes, each one whole cycle, straight from flops: the
@@ -192,15 +196,15 @@ module tt_um_viterbi_core #(
             surv_clr_strobe <= 1'b0;
             surv_wr_strobe  <= 1'b0;
         end else begin
-            surv_clr_strobe <= commit_ok && (((state == ST_SWEEP) && last_idx) || (state == ST_WAIT));
-            surv_wr_strobe  <= (state == ST_COMMIT);
+            surv_clr_strobe <= sweep_end && commit_ok;
+            surv_wr_strobe  <= st_commit;
         end
     end
 
     // ACS output register: breaks the sweep critical path (bank read -> ACS ->
     // argmin compare) at pm_out. The metric write and argmin run one cycle
     // behind the ACS; the last state's write lands on the COMMIT edge together
-    // with the bank swap (or in the first cycle of ST_WAIT, ahead of it), so
+    // with the bank swap (or in the first cycle of WAIT, ahead of it), so
     // the symbol period is unchanged.
     always_ff @(posedge clk or posedge rst) begin
         if (rst) begin
@@ -210,7 +214,7 @@ module tt_um_viterbi_core #(
         end else begin
             pm_q     <= pm_out;
             idx_q    <= sweep_idx;
-            pm_vld_q <= (state == ST_SWEEP);
+            pm_vld_q <= st_sweep;
         end
     end
 
@@ -249,7 +253,7 @@ module tt_um_viterbi_core #(
     // garbage: read state 0 as 0 and every other state as INIT_OTHER instead.
     always_ff @(posedge clk or posedge rst) begin
         if (rst)                    first_sweep <= 1'b1;
-        else if (state == ST_COMMIT) first_sweep <= 1'b0;
+        else if (st_commit)   first_sweep <= 1'b0;
     end
 
     // p0/p1 from destination state (sweep_idx)
@@ -343,7 +347,7 @@ module tt_um_viterbi_core #(
     // TB starts on the first commit that has D symbols behind it (decision
     // depth D-1), i.e. when warm_cnt == D-1 on this commit; the ROWS newest
     // rows it reads are all written by then.
-    wire this_commit = (state == ST_COMMIT);
+    wire this_commit = st_commit;
     wire [WARM_W-1:0] warm_cnt_next = warm_cnt + WARM_W'(this_commit);
 
     always_ff @(posedge clk or posedge rst) begin
@@ -363,7 +367,7 @@ module tt_um_viterbi_core #(
     //     burst runs, see adv_pend),
     //   * the best state at time t, the argmin of the sweep that has just
     //     committed: best_state takes its last candidate on the COMMIT edge
-    //     (or in the first cycle of ST_WAIT) and holds it until the next
+    //     (or in the first cycle of WAIT) and holds it until the next
     //     sweep, which starts two cycles or more after the load. (Not the
     //     previous symbol's best state: invisible without noise, real errors
     //     with.)
@@ -375,7 +379,7 @@ module tt_um_viterbi_core #(
             tb_start <= 1'b0;
             force_q  <= 1'b0;
         end else begin
-            tb_start <= (state == ST_COMMIT) &&
+            tb_start <= st_commit &&
                         (tb_warmed_up || (warm_cnt == WARM_W'(D>0?D-1:0)));
             force_q  <= force_state0;
         end
@@ -398,11 +402,11 @@ module tt_um_viterbi_core #(
     );
 
     // Debug taps
-    assign dbg_sweep  = (state == ST_SWEEP);
+    assign dbg_sweep  = st_sweep;
     assign dbg_idx    = sweep_idx;
     assign dbg_pm     = pm_out;
     assign dbg_surv   = surv_sel;
-    assign dbg_commit = (state == ST_COMMIT);
+    assign dbg_commit = st_commit;
     assign dbg_best   = best_state_f;
 
 endmodule
