@@ -14,6 +14,14 @@ foreach f {pm_shift.v survivor_latch.v ccsds_tx.v} {
         puts ">>> Added $f to project"
     }
 }
+set fpga_src [file normalize "./src"]
+foreach f {fb_tx_engine.v} {
+    set p "$fpga_src/$f"
+    if {[file exists $p] && [llength [get_files -quiet $p]] == 0} {
+        add_files -norecurse -fileset sources_1 $p
+        puts ">>> Added $f to project"
+    }
+}
 
 # Re-synthesize and implement
 puts ">>> Resynthesizing..."

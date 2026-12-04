@@ -5,8 +5,13 @@
 // channel crossover threshold and reads counters:
 //
 //   PRBS-31 source -> conv encoder -> BSC (xorshift128 RNG vs threshold)
-//        -> tt_um_viterbi_core (NORM=1, streaming) -> compare with delayed
-//           source bits -> error counters
+//        -> tt_um_viterbi_core (streaming, symbol valid held high) -> compare
+//           with delayed source bits -> error counters
+//
+// WM and TX_PAR set the core up as the chip instantiates it (project.v: the
+// minimum metric width, and at K=7 a metric bank that doubles as the
+// transmitter's parity register, here with the transmitter tied off). The
+// defaults are the web demo's: 8-bit metrics, plain banks.
 //
 // LANES independent copies run in parallel (different seeds) to multiply
 // throughput. The channel flips each code bit independently with
@@ -35,9 +40,11 @@
 module ber_tester #(
     parameter K      = 7,
     parameter D      = 42,
-    parameter G0_OCT = 'o171,
-    parameter G1_OCT = 'o133,
-    parameter LANES  = 4
+    parameter G0_OCT = 'o117,   // CCSDS 171/133 in the core's tap order
+    parameter G1_OCT = 'o155,
+    parameter LANES  = 4,
+    parameter WM     = 8,
+    parameter TX_PAR = 0
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -93,8 +100,9 @@ module ber_tester #(
             wire accept = sym_valid && sym_ready;
 
             tt_um_viterbi_core #(
-                .K(K), .D(D), .Wm(8), .RATE(2),
-                .G0_OCT(G0_OCT), .G1_OCT(G1_OCT), .G2_OCT(0), .NORM(1)
+                .K(K), .D(D), .Wm(WM), .RATE(2),
+                .G0_OCT(G0_OCT), .G1_OCT(G1_OCT), .G2_OCT(0), .NORM(1),
+                .TX_PAR(TX_PAR)
             ) u_core (
                 .clk(clk), .rst(lane_rst),
                 .rx_sym_valid(sym_valid), .rx_sym_ready(sym_ready), .rx_sym(noisy),

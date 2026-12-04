@@ -21,17 +21,40 @@
 `ifndef D_TB_SEL
   `define D_TB_SEL 42
 `endif
+// K=7 generators: CCSDS 171/133. The core takes them as masks on the register
+// {state, new_bit} with the new bit in the LSB, where they read 117/155 octal
+// (the chip's defaults in src/project.v since 3afd32b).
 `ifndef G0_SEL
-  `define G0_SEL 121    // 0o171
+  `define G0_SEL 79     // 0o117
 `endif
 `ifndef G1_SEL
-  `define G1_SEL 91     // 0o133
+  `define G1_SEL 109    // 0o155
 `endif
 `ifndef BER_LANES_SEL
   `define BER_LANES_SEL 4
 `endif
-// NOTE: build with verilog_define VITERBI_DBG so project.v exposes the
-// trellis-capture taps (dbg_* ports).
+// BER lanes: path-metric width and metric bank as the chip has them
+// (BER_WM_SEL = 4, BER_TXPAR_SEL = 1 at K=7), or the web demo's defaults.
+`ifndef BER_WM_SEL
+  `define BER_WM_SEL 8
+`endif
+`ifndef BER_TXPAR_SEL
+  `define BER_TXPAR_SEL 0
+`endif
+// Build variant reported in FEATURES[31:24]: 0 = web demo, 1 = chip configuration
+`ifndef VARIANT_SEL
+  `define VARIANT_SEL 0
+`endif
+// First 32 bits of the git tree id of src/, in two halves (set by the build script)
+`ifndef SRC_ID_HI
+  `define SRC_ID_HI 0
+`endif
+`ifndef SRC_ID_LO
+  `define SRC_ID_LO 0
+`endif
+// NOTE: the web-demo builds define VITERBI_DBG so that project.v exposes the
+// trellis-capture taps (dbg_* ports); that also gives the TT decoder one more
+// path-metric bit. The chip-configuration build leaves it out, as the chip does.
 
 module top_ps7 (
     // =====================================================================
@@ -169,6 +192,29 @@ module top_ps7 (
     localparam [8:0] HWC_G0 = `G0_SEL;
     localparam [8:0] HWC_G1 = `G1_SEL;
 
+    // Path-metric width of the TT decoder, as project.v works it out
+    function integer min_wm(input integer k, input integer rate);
+        integer w;
+        begin
+            min_wm = 1;
+            for (w = 1; w < 16; w = w + 1)
+                if ((1 << w) <= rate * k) min_wm = w + 1;
+        end
+    endfunction
+`ifdef VITERBI_DBG
+    localparam [3:0] FEAT_WM  = min_wm(`K_SEL, 2) + 1;
+    localparam       FEAT_DBG = 1'b1;
+`else
+    localparam [3:0] FEAT_WM  = min_wm(`K_SEL, 2);
+    localparam       FEAT_DBG = 1'b0;
+`endif
+    localparam [7:0]  FEAT_LANES   = `BER_LANES_SEL;
+    localparam [3:0]  FEAT_BER_WM  = `BER_WM_SEL;
+    localparam        FEAT_TXPAR   = (`BER_TXPAR_SEL != 0);
+    localparam [7:0]  FEAT_VARIANT = `VARIANT_SEL;
+    localparam [15:0] SRC_HI = `SRC_ID_HI;
+    localparam [15:0] SRC_LO = `SRC_ID_LO;
+
     wire        dbg_sweep, dbg_surv, dbg_commit;
     wire [`K_SEL-2:0] dbg_idx, dbg_best;
     wire [7:0]  dbg_pm;
@@ -179,7 +225,10 @@ module top_ps7 (
     wire [31:0] ber_wr_data, ber_rd_data;
 
     viterbi_axi_framebuf #(
-        .HW_CONFIG ({2'b01, HWC_G1, HWC_G0, HWC_D, HWC_K})
+        .HW_CONFIG ({2'b01, HWC_G1, HWC_G0, HWC_D, HWC_K}),
+        .FEATURES  ({FEAT_VARIANT, 3'd0, FEAT_TXPAR, FEAT_BER_WM, FEAT_LANES,
+                     FEAT_WM, 2'd0, FEAT_DBG, 1'b1}),
+        .SRC_ID    ({SRC_HI, SRC_LO})
     ) u_framebuf (
         .S_AXI_ACLK    (pl_clk),
         .S_AXI_ARESETN  (pl_resetn),
@@ -250,10 +299,21 @@ module top_ps7 (
         .uio_oe  (tt_uio_oe),
         .ena     (1'b1),
         .clk     (pl_clk),
-        .rst_n   (tt_rst_n),
-        .dbg_sweep (dbg_sweep), .dbg_idx (dbg_idx), .dbg_pm (dbg_pm),
-        .dbg_surv  (dbg_surv),  .dbg_commit (dbg_commit), .dbg_best (dbg_best)
+        .rst_n   (tt_rst_n)
+`ifdef VITERBI_DBG
+        , .dbg_sweep (dbg_sweep), .dbg_idx (dbg_idx), .dbg_pm (dbg_pm)
+        , .dbg_surv  (dbg_surv),  .dbg_commit (dbg_commit), .dbg_best (dbg_best)
+`endif
     );
+`ifndef VITERBI_DBG
+    // No taps on the chip's own port list: the trellis capture stays empty
+    assign dbg_sweep = 1'b0;
+    assign dbg_surv  = 1'b0;
+    assign dbg_commit = 1'b0;
+    assign dbg_idx   = {(`K_SEL-1){1'b0}};
+    assign dbg_best  = {(`K_SEL-1){1'b0}};
+    assign dbg_pm    = 8'd0;
+`endif
 
     // =========================================================================
     // On-chip BER tester (independent decoder lanes, same core RTL)
@@ -263,7 +323,9 @@ module top_ps7 (
         .D      (`D_TB_SEL),
         .G0_OCT (`G0_SEL),
         .G1_OCT (`G1_SEL),
-        .LANES  (`BER_LANES_SEL)
+        .LANES  (`BER_LANES_SEL),
+        .WM     (`BER_WM_SEL),
+        .TX_PAR (`BER_TXPAR_SEL)
     ) u_ber (
         .clk     (pl_clk),
         .rst_n   (pl_resetn),
