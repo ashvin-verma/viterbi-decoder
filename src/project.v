@@ -9,8 +9,15 @@ module tt_um_ashvin_viterbi #(
     parameter K = 7,
     parameter D_TB = 32,
     parameter RATE = 2,
-    parameter G0_OCT = 'o171,
-    parameter G1_OCT = 'o133,
+    // Generators in the core's tap order: bit i of G = input i symbols ago
+    // (bit 0 = newest; see expected_bits.v). CCSDS/NASA 171/133, which number
+    // the taps from the newest input at the MSB, are therefore written
+    // bit-reversed here: 'o117 = CCSDS G1 (171), 'o155 = CCSDS G2 (133), the
+    // same masks as libfec's V27POLYA/B (0x4f/0x6d). With 'o171/'o133 the
+    // core decodes the time-reversed code, not what ccsds_tx (or any CCSDS
+    // transmitter) sends.
+    parameter G0_OCT = 'o117,
+    parameter G1_OCT = 'o155,
     parameter G2_OCT = 'o0,
     // Rate 1/RATE beyond 1/3: polynomial i at G_OCT_VEC[32*i +: 32] (core only;
     // the TT pinout and Mode 1 unpackers support RATE 2 and 3).

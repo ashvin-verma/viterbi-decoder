@@ -41,7 +41,7 @@ The transmitter is in `src/ccsds_tx.v`.
 
 - **Reed-Solomon:** the encoder is bit-serial (Berlekamp dual basis). Its 256-bit parity register is one of the decoder's path-metric banks.
 - **Shared hardware:** because of that shared bank, the transmitter and decoder take turns. `ui_in[6]` selects the transmitter and holds the receive path in reset. The receive path restarts cleanly when `ui_in[6]` is released.
-- **Loopback:** at rate 1/2 the transmitter output can be fed straight back into the decoder.
+- **Loopback:** at rate 1/2 the transmitter output can be fed straight back into the decoder, with G2 un-inverted. The decoder implements the same CCSDS 171/133 code; `project.v` writes it `'o117`/`'o155` because it counts taps from the newest input.
 - **Punctured rates** are for external receivers such as gr-satellites.
 
 ## Repository layout
@@ -49,7 +49,7 @@ The transmitter is in `src/ccsds_tx.v`.
 | Path | Contents |
 |---|---|
 | `src/` | Chip RTL (Verilog/SystemVerilog). The top module is `tt_um_ashvin_viterbi` in `project.v`. `config.json` holds the LibreLane settings. |
-| `test/` | cocotb testbench. `test.py` covers the decoder against scikit-commpy, both modes, noise, and the transmit/receive handover. `test_ccsds.py` checks the transmitter against gr-satellites-derived RS vectors. |
+| `test/` | cocotb testbench. `test.py` covers the decoder against scikit-commpy, both modes, noise, and the transmit/receive handover. `test_ccsds.py` checks the transmitter against gr-satellites-derived RS vectors, and decodes its output with the decoder (loopback). |
 | `docs/info.md` | Datasheet shown on the Tiny Tapeout site |
 | `fpga/zynq_zc7020/` | PYNQ-Z2 (Zynq-7020) demo: PS7 + AXI frame buffer, trellis capture, on-chip BER tester, board agent and web UI |
 | `info.yaml` | Tiny Tapeout project metadata and pinout |

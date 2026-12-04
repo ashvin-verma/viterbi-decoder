@@ -288,3 +288,87 @@ async def test_ccsds_tx_punctured_dump_for_ots_decoder(dut):
                 fh.write(bytes(channel_bits(got)))
             with open(os.path.join(out, "frames.bin"), "wb") as fh:
                 fh.write(b"".join(frames))
+
+
+# ------------------- transmitter -> decoder (loopback) -------------------
+DEC_D = 32          # decoder traceback depth (project.v D_TB)
+
+
+def _stream_bits(frames, rand_en, rs=False):
+    """The bits the transmitter feeds its convolutional encoder, in time order."""
+    out = []
+    for fr in frames:
+        if rs:
+            fr = RS_CODEWORDS[fr]
+        payload = bytes(a ^ b for a, b in zip(fr, randomizer(len(fr)))) if rand_en else fr
+        out += bits_msb(ASM + payload)
+    return out
+
+
+async def _decode_mode0(dut, syms):
+    """Feed (c0, c1) pairs to the decoder in Mode 0, waiting for ready each time,
+    then D-1 zero symbols. Returns the decoded bits."""
+    out, done = [], []
+
+    async def collect():
+        while not done:
+            await RisingEdge(dut.clk)
+            uo = int(dut.uo_out.value)
+            if uo & 1:
+                out.append(uo >> 1 & 1)
+
+    task = cocotb.start_soon(collect())
+    limit = 2000 if GL_TEST else 400
+    for c0, c1 in list(syms) + [(0, 0)] * (DEC_D - 1):
+        for _ in range(limit):
+            await RisingEdge(dut.clk)
+            if int(dut.uo_out.value) >> 2 & 1:
+                break
+        else:
+            raise AssertionError(f"rx_sym_ready stuck low after {len(out)} decoded bits")
+        await FallingEdge(dut.clk)
+        dut.ui_in.value = 1 | (c1 << 1) | (c0 << 2)
+        await FallingEdge(dut.clk)
+        dut.ui_in.value = 0
+    await ClockCycles(dut.clk, 200 if GL_TEST else 150)
+    done.append(1)
+    await task
+    return out
+
+
+async def _loopback(dut, frames, rand_en, rs, check_to):
+    """Transmit at rate 1/2, leave TX (no rst_n), and decode the captured symbols
+    in Mode 0 as the datasheet says: ui_in[2] = G1, ui_in[1] = NOT G2_inv."""
+    got = await _run(dut, frames, rand_en=rand_en, bypass=0, rs=rs)
+    await FallingEdge(dut.clk)
+    dut.ui_in.value = 0          # transmitter off, Mode 0
+    dut.uio_in.value = 0
+    syms = [(sym >> 1, (sym & 1) ^ 1) for sym, _single, _first in got]
+    dec = await _decode_mode0(dut, syms)
+    want = _stream_bits(frames, rand_en, rs)
+    n = len(want) if check_to is None else check_to
+    assert len(dec) >= n, f"only {len(dec)} decoded bits, need {n}"
+    errs = [k for k in range(n) if dec[k] != want[k]]
+    dut._log.info("Loopback (rand=%d rs=%d): %d bits sent, %d decoded, %d checked, %d wrong",
+                  rand_en, int(rs), len(want), len(dec), n, len(errs))
+    assert not errs, f"{len(errs)}/{n} decoded bits differ, first at {errs[:8]}"
+
+
+@cocotb.test()
+async def test_tx_rx_loopback_rate_half(dut):
+    """The decoder must decode the transmitter's own output in forward time.
+    Plain frames; the last one ends in a zero byte, so the encoder is back in
+    state 0 and the zero flush symbols are consistent: every bit is checked."""
+    frames = _frames(77, 3, lo=8, hi=24)
+    frames[-1] = frames[-1] + b"\0"
+    await _loopback(dut, frames, rand_en=0, rs=False, check_to=None)
+
+
+@cocotb.test()
+async def test_tx_rx_loopback_rs_randomized(dut):
+    """Loopback through the full CCSDS chain (RS + randomizer). The stream ends
+    unterminated, so the last 64 bits (inside the flush) are not checked; the
+    first codeword is checked in full."""
+    frames = list(RS_CODEWORDS)[:2]
+    n = len(_stream_bits(frames, 1, rs=True)) - 64
+    await _loopback(dut, frames, rand_en=1, rs=True, check_to=n)

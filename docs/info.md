@@ -28,11 +28,13 @@ The chip has two halves that share one 2x2 tile:
 
 **Symbol format.** Each received symbol is two hard bits:
 
-- `sym[1]` = c0, the parity of the encoder register with generator 171;
-- `sym[0]` = c1, the parity with generator 133;
-- neither is inverted.
+- `sym[1]` = c0 = CCSDS G1 (171): u(n) ^ u(n-1) ^ u(n-2) ^ u(n-3) ^ u(n-6);
+- `sym[0]` = c1 = CCSDS G2 (133): u(n) ^ u(n-2) ^ u(n-3) ^ u(n-5) ^ u(n-6), not inverted;
+- u(n) is the newest input bit. The encoder starts from the all-zero state.
 
-The encoder register is `{state, new_bit}`, with the new bit in the LSB, starting from state 0.
+This is the code a CCSDS or Voyager transmitter sends, including this chip's own transmitter, so its rate-1/2 output decodes directly once G2 is un-inverted.
+- **libfec** (`sr = (sr << 1) | bit`) uses the masks 0x4f and 0x6d.
+- **RTL parameters:** the decoder counts tap i as the input i symbols ago, so `project.v` writes the generators as `G0_OCT = 'o117` and `G1_OCT = 'o155`.
 
 **force_state0** (`ui_in[3]`, decoder modes): while high, traceback starts from state 0 instead of the best-metric state. Hold it high while flushing a frame that ends in 6 zero tail bits.
 

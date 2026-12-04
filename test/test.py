@@ -19,7 +19,8 @@ M = K - 1
 _K_DEFAULTS = {
     3: {"D": 12, "G0": 0o7,   "G1": 0o5},
     5: {"D": 24, "G0": 0o23,  "G1": 0o35},
-    7: {"D": 32, "G0": 0o171, "G1": 0o133},
+    # CCSDS 171/133 in the core's tap order (bit 0 = newest input): 117/155.
+    7: {"D": 32, "G0": 0o117, "G1": 0o155},
 }
 _kd = _K_DEFAULTS.get(K, {})
 D = int(os.environ.get("TB_D", str(_kd.get("D", 5 * (K - 1)))))
