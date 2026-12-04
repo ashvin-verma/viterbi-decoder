@@ -20,7 +20,8 @@ module tt_um_viterbi_core #(
     input  wire         clk,
     input  wire         rst,
 
-    // Symbol stream in (one symbol accepted per full decode burst)
+    // Symbol stream in. A symbol is taken as soon as the sweep of the one
+    // before it has been committed; that one's traceback runs alongside.
     input  wire         rx_sym_valid,
     output wire         rx_sym_ready,
     input  wire  [RATE-1:0]  rx_sym,
@@ -62,8 +63,14 @@ module tt_um_viterbi_core #(
     localparam int TIME_W       = (ROWS>1) ? $clog2(ROWS) : 1;   // circular index width
     localparam int WARM_W       = ((D>1) ? $clog2(D) : 1) + 1;
 
-    typedef enum logic [2:0] { ST_IDLE, ST_INIT, ST_SWEEP, ST_COMMIT, ST_WRITE } fsm_e;
+    typedef enum logic [2:0] { ST_IDLE, ST_INIT, ST_SWEEP, ST_COMMIT, ST_WRITE, ST_WAIT } fsm_e;
     fsm_e state, state_n;
+
+    // The traceback of symbol t runs during the sweep of symbol t+1. It takes
+    // ROWS cycles and that sweep S: if ROWS <= S the burst is over, and the
+    // row pointer has moved on (see adv_pend), before the sweep ends, whenever
+    // the next symbol arrives. Otherwise the sweep waits in ST_WAIT for both.
+    localparam bit TB_FITS = (ROWS <= S);
 
     // Latches / indices
     logic [RATE-1:0]       rx_sym_q;
@@ -98,6 +105,9 @@ module tt_um_viterbi_core #(
     logic                  surv_wr_strobe;  // latch-array write, the cycle after COMMIT
     logic                  best_vld;
     logic [TIME_W-1:0]     surv_wr_ptr;
+    logic                  adv_pend;        // symbol taken, row pointer still to move on
+    logic                  surv_advance;
+    logic                  commit_ok;
 
     // Traceback interface
     logic                  tb_busy, tb_start;
@@ -113,8 +123,21 @@ module tt_um_viterbi_core #(
     // ------------------------------------------------------------------------
     // Handshakes / simple decodes
     // ------------------------------------------------------------------------
-    assign rx_sym_ready = (state == ST_IDLE) && !tb_busy && !tb_start;
+    // Ready does not wait for the traceback: nothing a new symbol does up to
+    // its own COMMIT touches what a running burst uses.
+    //   * The burst reads survivor rows; the sweep fills surv_row, which goes
+    //     into a row only in WRITE. The row written then is the oldest one,
+    //     the last the burst reads, so COMMIT must not come before the burst
+    //     is over (commit_ok).
+    //   * The burst compares against the row pointer all the way (see
+    //     traceback_v2), so the pointer stays where it is until the burst is
+    //     over (adv_pend), not until the next symbol is taken.
+    //   * The start state was loaded when the burst began, a cycle or more
+    //     before a symbol can be taken (tb_start is high in WRITE; the term
+    //     below repeats that).
+    assign rx_sym_ready = (state == ST_IDLE) && !tb_start;
     assign accept_sym   = rx_sym_valid && rx_sym_ready;
+    assign commit_ok    = TB_FITS || (!tb_busy && !adv_pend);
     assign last_idx     = (sweep_idx == S-1);
     assign pm_wr_en     = pm_vld_q;   // ACS result is written one cycle later (see pm_q)
     assign pm_rd_shift  = (state == ST_SWEEP) && sweep_idx[0];  // next predecessor pair
@@ -131,9 +154,13 @@ module tt_um_viterbi_core #(
         unique case (state)
             ST_IDLE  : if (accept_sym)             state_n = ST_INIT;
             ST_INIT  :                              state_n = ST_SWEEP;   // 1-cycle init pulse
-            ST_SWEEP : if (last_idx)               state_n = ST_COMMIT;
+            ST_SWEEP : if (last_idx) begin
+                           if (commit_ok)          state_n = ST_COMMIT;
+                           else                    state_n = ST_WAIT;    // never if TB_FITS
+                       end
+            ST_WAIT  : if (commit_ok)              state_n = ST_COMMIT;
             ST_COMMIT:                              state_n = ST_WRITE;
-            ST_WRITE :                              state_n = ST_IDLE;    // survivor row latched; TB runs in parallel (rx_sym_ready gated by !tb_busy)
+            ST_WRITE :                              state_n = ST_IDLE;    // survivor row latched; its traceback starts
             default  :                              state_n = ST_IDLE;
         endcase
     end
@@ -165,7 +192,7 @@ module tt_um_viterbi_core #(
             surv_clr_strobe <= 1'b0;
             surv_wr_strobe  <= 1'b0;
         end else begin
-            surv_clr_strobe <= (state == ST_SWEEP) && last_idx;
+            surv_clr_strobe <= commit_ok && (((state == ST_SWEEP) && last_idx) || (state == ST_WAIT));
             surv_wr_strobe  <= (state == ST_COMMIT);
         end
     end
@@ -173,7 +200,8 @@ module tt_um_viterbi_core #(
     // ACS output register: breaks the sweep critical path (bank read -> ACS ->
     // argmin compare) at pm_out. The metric write and argmin run one cycle
     // behind the ACS; the last state's write lands on the COMMIT edge together
-    // with the bank swap, so the symbol period is unchanged.
+    // with the bank swap (or in the first cycle of ST_WAIT, ahead of it), so
+    // the symbol period is unchanged.
     always_ff @(posedge clk or posedge rst) begin
         if (rst) begin
             pm_q     <= '0;
@@ -288,12 +316,24 @@ module tt_um_viterbi_core #(
         .tx_tap(par_tap), .tx_top(par_top)
     );
 
-    // Survivors: latch array, one row per symbol. The row pointer advances when
-    // the next symbol is accepted, so during COMMIT and WRITE it still names the
-    // row being written (which is also where traceback starts).
+    // Survivors: latch array, one row per symbol. The row pointer moves on once
+    // per symbol, between that symbol's accept and its COMMIT, so during COMMIT
+    // and WRITE it names the row being written (which is also where traceback
+    // starts). It does not move while a burst is running: the burst of the
+    // symbol before compares against it. adv_pend remembers the accept until
+    // that burst is over, which is before this symbol's COMMIT (TB_FITS, or
+    // commit_ok waits for it); the row decode then has a whole cycle or more
+    // to settle before the write strobes (see survivor_latch).
+    always_ff @(posedge clk or posedge rst) begin
+        if (rst)               adv_pend <= 1'b0;
+        else if (accept_sym)   adv_pend <= 1'b1;
+        else if (surv_advance) adv_pend <= 1'b0;
+    end
+    assign surv_advance = adv_pend && !tb_busy;
+
     survivor_latch #(.K(K), .D(ROWS)) u_surv (
         .clk(clk), .rst(rst),
-        .advance(accept_sym),
+        .advance(surv_advance),
         .clr_strobe(surv_clr_strobe), .wr_strobe(surv_wr_strobe), .surv_row(surv_row),
         .wr_ptr(surv_wr_ptr),
         .rd_time(tb_time), .rd_state(tb_state), .surv_bit(tb_surv_bit)
@@ -319,13 +359,17 @@ module tt_um_viterbi_core #(
 
     // Start TB on commit once warmed. tb_start is high during WRITE, and the
     // traceback loads its start point at the end of that cycle:
-    //   * the row being written (the row pointer does not move before the
-    //     next symbol is accepted, which waits for the traceback),
+    //   * the row being written (the row pointer does not move while the
+    //     burst runs, see adv_pend),
     //   * the best state at time t, the argmin of the sweep that has just
     //     committed: best_state takes its last candidate on the COMMIT edge
-    //     and holds it until the next sweep. (Not the previous symbol's best
-    //     state: invisible without noise, real errors with.)
+    //     (or in the first cycle of ST_WAIT) and holds it until the next
+    //     sweep, which starts two cycles or more after the load. (Not the
+    //     previous symbol's best state: invisible without noise, real errors
+    //     with.)
     // force_state0 counts if it is high in COMMIT or in WRITE.
+    // The burst before is over by then (TB_FITS or commit_ok), so the
+    // traceback is idle and takes the start.
     always_ff @(posedge clk or posedge rst) begin
         if (rst) begin
             tb_start <= 1'b0;

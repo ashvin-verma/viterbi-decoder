@@ -1620,3 +1620,91 @@ async def test_tx_pulse_mode1_leftovers(dut):
     _txrx_check("Mode 1, one-clock pulse", info, dec_tx, dec_rst)
     assert seen == _M1_AFTER_TX, f"byte_in_ready/rx_sym_ready/busy after ui_in[6] fell: {seen}"
     dut._log.info(f"Mode 1 across a one-clock ui_in[6] pulse PASSED ({left} bits were left in the packer)")
+
+
+# ===========================================================================
+# Traceback overlapping the next sweep
+# ===========================================================================
+# The core takes a symbol as soon as the sweep before it has been committed,
+# while that one's traceback is still running. The other tests wait for
+# rx_sym_ready and then raise valid for a cycle, so they never present a
+# symbol on the first edge the core is ready; here valid is simply held.
+
+def _sym_period():
+    """Clocks per symbol with valid held, after warm-up: accept, the sweep,
+    COMMIT, WRITE and one idle cycle, or the traceback burst (D - M rows)
+    plus 4 where that is longer than the sweep."""
+    return max(S, D - M) + 4
+
+
+@cocotb.test()
+async def test_full_speed_overlap(dut):
+    """Mode 0 with symbol valid held high: every symbol is taken on the first
+    edge the core is ready. Decoded bits are right, one comes out per symbol
+    period, and the period and the latency of the first bit are as designed."""
+    clock = Clock(dut.clk, 10, unit="ns")
+    cocotb.start_soon(clock.start())
+    await _reset(dut)
+
+    rng = random.Random(6800)
+    N = 3 * D + 40
+    info = [rng.randint(0, 1) for _ in range(N)]
+    symbols = conv_encode(info) + [0] * (D - 1)
+
+    accepts, bits, decoded = [], [], []
+    edge = 0
+    i = 0
+    _set_rx_sym(dut, symbols[0])
+    _set_rx_sym_valid(dut, 1)
+    limit = (len(symbols) + 4) * (S + D + 20)
+    while i < len(symbols) or (edge - accepts[-1]) <= S + D + 20:
+        await RisingEdge(dut.clk)
+        edge += 1
+        assert edge < limit, f"stuck after {i} of {len(symbols)} symbols"
+        if _get_dec_bit_valid(dut):
+            bits.append(edge)
+            decoded.append(_get_dec_bit(dut))
+        if i < len(symbols) and _get_rx_sym_ready(dut):
+            # valid was high before this edge: the symbol is taken on it
+            accepts.append(edge)
+            i += 1
+            if i < len(symbols):
+                _set_rx_sym(dut, symbols[i])
+            else:
+                _set_rx_sym_valid(dut, 0)
+
+    assert len(decoded) == len(symbols) - (D - 1), \
+        f"{len(decoded)} bits from {len(symbols)} symbols (expected {len(symbols) - (D - 1)})"
+    errors = sum(decoded[k] != info[k] for k in range(N))
+    assert errors == 0, f"{errors}/{N} bit errors at full speed"
+    assert all(b == 0 for b in decoded[N:]), "tail bits not zero"
+
+    period = _sym_period()
+    gaps = [b - a for a, b in zip(accepts, accepts[1:])]
+    warm, steady = gaps[:D - 1], gaps[D:]
+    assert all(g == S + 4 for g in warm), f"symbol period during warm-up: {sorted(set(warm))}"
+    assert all(g == period for g in steady), \
+        f"symbol period after warm-up: {sorted(set(steady))}, expected {period}"
+    bit_gaps = [b - a for a, b in zip(bits, bits[1:])]
+    assert all(g == period for g in bit_gaps[1:]), \
+        f"decoded-bit period: {sorted(set(bit_gaps[1:]))}, expected {period}"
+    first = bits[0] - accepts[0]
+    assert first == D * (S + 4) + (D - M), f"first decoded bit {first} clocks after the first symbol"
+    dut._log.info(f"Full speed PASSED: {period} clocks per symbol and per decoded bit, "
+                  f"first bit {first} clocks after the first symbol, {N} bits correct")
+
+
+@cocotb.test()
+async def test_core_overlap_checks(dut):
+    """RTL only: tb.v watches, in every test above, what the overlap relies on
+    (no row written or row pointer moved while a traceback burst runs, one
+    decoded bit per burst). No violation may have been counted."""
+    clock = Clock(dut.clk, 10, unit="ns")
+    cocotb.start_soon(clock.start())
+    await ClockCycles(dut.clk, 2)
+    if GL_TEST:
+        dut._log.info("Gate level: no core hierarchy to watch, nothing checked")
+        return
+    n = int(dut.core_check_errors.value)
+    assert n == 0, f"{n} core check violations (see CORE CHECK FAILED lines in the log)"
+    dut._log.info("Core overlap checks PASSED (0 violations)")

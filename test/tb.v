@@ -84,4 +84,81 @@ module tb ();
       .rst_n   (rst_n)
   );
 
+`ifndef GL_TEST
+  // ---------------------------------------------------------------------
+  // RTL only: what the decoder core relies on when the traceback of one
+  // symbol runs during the sweep of the next (see viterbi_core.v). Each
+  // violation counts in core_check_errors; test.py asserts it stays 0.
+  // Values are those before the clock edge.
+  // ---------------------------------------------------------------------
+  reg  [31:0] core_check_errors = 0;
+  reg  [15:0] chk_ptr_q = 0, chk_ptr_start = 0;
+  reg         chk_strobe_q = 0, chk_rst_q = 1;
+  reg  [31:0] chk_starts = 0, chk_bits = 0, chk_syms = 0, chk_moves = 0;
+  wire        chk_rst    = dut.viterbi_core_inst.rst;
+  wire [15:0] chk_ptr    = dut.viterbi_core_inst.surv_wr_ptr;
+  wire        chk_busy   = dut.viterbi_core_inst.tb_busy;
+  wire        chk_strobe = dut.viterbi_core_inst.surv_clr_strobe |
+                           dut.viterbi_core_inst.surv_wr_strobe;
+
+  task core_check_fail(input [8*56-1:0] what);
+    begin
+      core_check_errors = core_check_errors + 1;
+      if (core_check_errors <= 10)
+        $display("CORE CHECK FAILED at %0t: %0s", $time, what);
+    end
+  endtask
+
+  // The counts clear as the core does, asynchronously: a reset pulse between
+  // two clock edges restarts it too.
+  always @(posedge clk or posedge chk_rst) begin
+    if (chk_rst) begin
+      chk_starts <= 0;
+      chk_bits   <= 0;
+      chk_syms   <= 0;
+      chk_moves  <= 0;
+      chk_rst_q  <= 1'b1;
+    end else begin
+      // A row is written only when no burst is reading the ring ...
+      if (chk_strobe && chk_busy)
+        core_check_fail("row strobe while a burst is running");
+      // ... into the row of this symbol: the pointer has moved on once for
+      // every symbol taken ...
+      if (chk_strobe && chk_syms != chk_moves)
+        core_check_fail("row strobe before the row pointer moved on");
+      // ... and it moves a whole cycle or more away from the strobes.
+      if ((chk_strobe || chk_strobe_q) && chk_ptr != chk_ptr_q)
+        core_check_fail("row pointer moved next to a row strobe");
+      // The row pointer holds for the whole burst.
+      if (chk_busy && chk_ptr != chk_ptr_start)
+        core_check_fail("row pointer moved during a burst");
+      // A burst starts in WRITE, with the traceback idle.
+      if (dut.viterbi_core_inst.tb_start) begin
+        if (chk_busy || dut.viterbi_core_inst.u_tb.fsm != 0)
+          core_check_fail("tb_start while a burst is running");
+        if (dut.viterbi_core_inst.state != 4)
+          core_check_fail("tb_start outside WRITE");
+        chk_ptr_start <= chk_ptr;
+        chk_starts    <= chk_starts + 1;
+      end
+      // One decoded bit per burst, none lost and none extra.
+      if (dut.viterbi_core_inst.dec_bit_valid) chk_bits <= chk_bits + 1;
+      if (chk_starts - chk_bits > 1)
+        core_check_fail("bursts and decoded bits out of step");
+      if (dut.viterbi_core_inst.accept_sym) chk_syms  <= chk_syms + 1;
+      // A move seen on the first edge after a reset belongs to that reset, or
+      // to a symbol the reset dropped.
+      if (chk_ptr != chk_ptr_q && !chk_rst_q) chk_moves <= chk_moves + 1;
+      if (chk_syms - chk_moves > 1)
+        core_check_fail("symbols and row pointer out of step");
+      chk_rst_q <= 1'b0;
+    end
+  end
+
+  always @(posedge clk) begin
+    chk_ptr_q    <= chk_ptr;
+    chk_strobe_q <= chk_strobe;
+  end
+`endif
+
 endmodule

@@ -19,7 +19,8 @@ The chip has two halves that share one 2x2 tile:
 ### Decoder
 
 - 64 states, hard decision, traceback depth D = 32.
-- The add-compare-select unit sweeps all 64 states one at a time. It needs 94 clock cycles per received symbol, and each symbol yields one decoded bit. At 14.3 MHz that is about 152 kbit/s.
+- The add-compare-select unit sweeps all 64 states one at a time. It needs 68 clock cycles per received symbol, and each symbol yields one decoded bit. At 14.3 MHz that is about 210 kbit/s.
+- The traceback of a symbol runs while the next symbol is swept. The decoder is ready for the next symbol 68 clocks after it took one. That symbol's decoded bit comes out 26 clocks later, 94 clocks after the symbol was taken, and `uo_out[1]` holds it until the next bit. So ready does not mean that the last bit is out: wait for the bit, not for ready, before a reset or transmit mode.
 - Path metrics are 4 bits wide and normalized every symbol. They never saturate, so streams can run without limit.
 - The 26 x 64 survivor bits are stored in latches. The path-metric banks are clock-gated.
 - Decoded bits come out in order: output bit k is information bit k.
@@ -58,7 +59,7 @@ The encoder register is `{state, new_bit}`, with the new bit in the LSB, startin
   2. Read `uio[7:0]`.
   3. Pulse `ui_in[4]` (read_ack).
   4. Drop read_en before writing the next input byte.
-- The packer holds one byte. Read it before the next 8 bits are decoded (about 750 clocks).
+- The packer holds one byte. Read it before the next 8 bits are decoded (about 540 clocks).
 - `uo_out[3]` is busy.
 
 ### Transmitter (`ui_in[6]` = 1)
@@ -98,7 +99,7 @@ All interfaces are plain valid/ready handshakes on the TT pins. A microcontrolle
 2. Encode some bits with the convolutional encoder described above, and append 6 zero tail bits.
 3. For each symbol: wait for `uo_out[2]`, put the symbol on `ui_in[2:1]`, and raise `ui_in[0]` for one clock.
 4. Send 31 zero symbols to flush.
-5. Record `uo_out[1]` on every clock where `uo_out[0]` is high. The bits match the input.
+5. Record `uo_out[1]` on every clock where `uo_out[0]` is high, until 94 clocks after the last symbol was taken. The bits match the input.
 6. Flip a few coded bits, at most a couple in any 30-symbol window: they are corrected.
 
 **Decoder, Mode 1.** Same stream, packed 4 symbols per byte as above. Write bytes when byte_in_ready is high; read output bytes with read_en / read_ack. Hold `ui_in[3]` high for the frame so that the tail-terminated traceback starts from state 0.

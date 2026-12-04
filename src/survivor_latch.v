@@ -7,9 +7,10 @@
 //   * clr_strobe and wr_strobe come straight from flops and are each high for
 //     one whole cycle (clr_strobe in the cycle before wr_strobe).
 //   * The row select is the decoded row pointer, and each row's enable is one
-//     gate on a strobe and its select. The core moves the pointer only when
-//     it accepts a symbol, at least a cycle after wr_strobe has fallen and a
-//     whole sweep before clr_strobe rises: the decode is settled whenever a
+//     gate on a strobe and its select. The core moves the pointer once per
+//     symbol, after it has accepted the symbol and the traceback of the one
+//     before is over: at least a cycle after wr_strobe has fallen and at
+//     least a cycle before clr_strobe rises. The decode is settled whenever a
 //     strobe is high or changing, and while the decode is changing both
 //     strobes are low, which holds every enable off whatever the decode does.
 //   * The core keeps surv_row stable for at least one cycle before the

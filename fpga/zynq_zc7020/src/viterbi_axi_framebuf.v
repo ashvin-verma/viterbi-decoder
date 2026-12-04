@@ -185,8 +185,10 @@ module viterbi_axi_framebuf #(
     // Frame Controller FSM
     // =========================================================================
     wire byte_in_ready = tt_uo_out[0];  // unpacker ready for next byte
-    // Decoder fully idle: unpacker empty, core ready (rx_sym_ready already
-    // excludes a pending/running traceback), no packer byte in flight.
+    // Decoder quiet: unpacker empty, core ready, no packer byte in flight.
+    // rx_sym_ready does not wait for the traceback of the last symbol (its
+    // bit follows up to D-M cycles later): the quiet count in FC_DRAIN is
+    // longer than that.
     wire dec_quiet = byte_in_ready && tt_uo_out[2] && !packer_valid && !auto_ack_pulse;
 
     always @(posedge S_AXI_ACLK) begin
