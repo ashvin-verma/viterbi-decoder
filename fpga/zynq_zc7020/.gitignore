@@ -4,3 +4,4 @@ validate/__pycache__/
 validate/last_run*.json
 sim/results*.xml
 validate/last_run*.log
+pynq_agent/__pycache__/
