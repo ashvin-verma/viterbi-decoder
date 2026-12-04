@@ -4,7 +4,7 @@
 
 A K=7 Viterbi decoder and a CCSDS telemetry transmitter on one 2x2 Tiny Tapeout tile, built for the GF180MCU shuttle.
 
-- **Decoder:** the classic rate-1/2 code with generators 171/133 (octal), used by CCSDS, Voyager and many radios.
+- **Decoder:** the classic rate-1/2 code with generators 171/133 (octal), used by CCSDS and many radios.
 - **Transmitter:** sync marker, randomizer, Reed-Solomon (255,223) and the same convolutional code, with optional puncturing.
 
 Pinout, handshakes and test procedure are in the datasheet: **[docs/info.md](docs/info.md)**.

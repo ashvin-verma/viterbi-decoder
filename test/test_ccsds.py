@@ -96,7 +96,7 @@ def channel_bits(syms):
 
 def _libfec_style(bits):
     """Phil Karn's libfec convention: sr = (sr << 1) | bit (bit 0 = newest),
-    V27POLYA = 0x4f (171), V27POLYB = 0x6d (133); CCSDS sends A, then B inverted.
+    V27POLYB = 0x4f (171), V27POLYA = 0x6d (133); CCSDS sends B, then A inverted.
     Note commpy reads octal generators bit-reversed, so it is not a reference here."""
     sr, out = 0, []
     for u in bits:

@@ -13,7 +13,7 @@ module tt_um_ashvin_viterbi #(
     // (bit 0 = newest; see expected_bits.v). CCSDS/NASA 171/133, which number
     // the taps from the newest input at the MSB, are therefore written
     // bit-reversed here: 'o117 = CCSDS G1 (171), 'o155 = CCSDS G2 (133), the
-    // same masks as libfec's V27POLYA/B (0x4f/0x6d). With 'o171/'o133 the
+    // same masks as libfec's V27POLYB/A (0x4f/0x6d). With 'o171/'o133 the
     // core decodes the time-reversed code, not what ccsds_tx (or any CCSDS
     // transmitter) sends.
     parameter G0_OCT = 'o117,

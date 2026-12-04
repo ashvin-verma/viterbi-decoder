@@ -11,7 +11,7 @@ You can also include images in this folder and reference them in the markdown. E
 
 The chip has two halves that share one 2x2 tile:
 
-- a **Viterbi decoder** for the K=7, rate-1/2 convolutional code with generators 171/133 (octal), the one used by CCSDS, Voyager and many radios;
+- a **Viterbi decoder** for the K=7, rate-1/2 convolutional code with generators 171/133 (octal), the one used by CCSDS and many radios;
 - a **CCSDS telemetry transmitter**: attached sync marker, pseudo-randomizer, Reed-Solomon (255,223), and the same convolutional code with optional puncturing.
 
 `ui_in[7]` selects the decoder interface: 0 = raw symbols, 1 = byte batch. `ui_in[6]` = 1 switches to the transmitter.
@@ -32,8 +32,9 @@ The chip has two halves that share one 2x2 tile:
 - `sym[0]` = c1 = CCSDS G2 (133): u(n) ^ u(n-2) ^ u(n-3) ^ u(n-5) ^ u(n-6), not inverted;
 - u(n) is the newest input bit. The encoder starts from the all-zero state.
 
-This is the code a CCSDS or Voyager transmitter sends, including this chip's own transmitter, so its rate-1/2 output decodes directly once G2 is un-inverted.
-- **libfec** (`sr = (sr << 1) | bit`) uses the masks 0x4f and 0x6d.
+This is the code a CCSDS transmitter sends, including this chip's own transmitter, so its rate-1/2 output decodes directly once G2 is un-inverted.
+- **NASA-DSN (Voyager) convention:** same polynomials, but it sends 133 inverted first. Swap the two symbols and undo the inversion.
+- **libfec** (`sr = (sr << 1) | bit`) uses the masks 0x4f (V27POLYB) and 0x6d (V27POLYA).
 - **RTL parameters:** the decoder counts tap i as the input i symbols ago, so `project.v` writes the generators as `G0_OCT = 'o117` and `G1_OCT = 'o155`.
 
 **force_state0** (`ui_in[3]`, decoder modes): while high, traceback starts from state 0 instead of the best-metric state. Hold it high while flushing a frame that ends in 6 zero tail bits.
@@ -97,6 +98,7 @@ This is the code a CCSDS or Voyager transmitter sends, including this chip's own
 - **Inputs:** the inputs have no synchronizers. Change them on the falling clock edge, or at least 5 ns after the rising edge and at least 15 ns before the next one.
 - **Outputs:** they settle up to about 25 ns after the rising clock edge (slow corner, at the project pins; add the TT mux delay). Sample them just before the next rising edge.
 - **Reset:** after `rst_n` rises, as after `ui_in[6]` falls, the receive path stays in reset for two more rising edges and shows not-ready. Wait for ready (`uo_out[2]`, or `uo_out[0]` in Mode 1) before sending.
+- **Transmitter reset:** the transmitter resets, and latches the rate code from `uio[2:0]`, on rising clock edges while `ui_in[6]` is low or `rst_n` is low. Give it at least one rising edge in that state before raising `ui_in[6]`. A reset pulse with the clock stopped does not reach it.
 - **Supply:** the core runs from 3.3 V.
 
 ## How to test
