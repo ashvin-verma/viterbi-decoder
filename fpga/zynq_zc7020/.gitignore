@@ -1,0 +1,6 @@
+scripts/__pycache__/
+scripts/_*.log.err
+validate/__pycache__/
+validate/last_run*.json
+sim/results*.xml
+validate/last_run*.log

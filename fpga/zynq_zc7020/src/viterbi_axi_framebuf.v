@@ -7,19 +7,45 @@
 //
 // Register Map (4 KB window):
 //   0x000  CTRL       R/W  [0]=trigger (auto-clear), [1]=soft_reset
+//                          [2]=with the trigger: no rst_n pulse, the decoder
+//                              carries on from the state it is in
+//                          [3]=start a transmit run (see fb_tx_engine.v)
 //   0x004  STATUS     RO   [0]=busy, [1]=done, [15:8]=output byte count
+//                          [2]=the decode was cut short by transmit mode
 //   0x008  FRAME_LEN  R/W  [8:0]=input byte count (1-256)
+//   0x018  FEATURES   RO   [0]=transmit engine, [1]=trellis capture taps,
+//                          [7:4]=path-metric bits of the TT decoder,
+//                          [15:8]=BER lanes, [19:16]=path-metric bits of the
+//                          BER lanes, [20]=BER lanes share a metric bank with
+//                          the transmitter's parity (as the K=7 chip does),
+//                          [31:24]=build variant (0 = web demo, 1 = chip)
+//   0x01C  SRC_ID     RO   first 32 bits of the git tree id of src/ at build
+//   0x020-0x038            transmit engine registers (fb_tx_engine.v)
+//   0x040  RX_CFG     R/W  [0]=force_state0 (ui_in[3]) during decodes
+//                          [1]=decodes started without rst_n offer their first
+//                              byte with byte_valid held high from the start,
+//                              instead of a pulse once byte_in_ready is seen
+//   0x044  RX_SPLIT   RO   [8:0]=output bytes captured when ui_in[6] last rose
+//   0x048  PINS       RO   {uio_in, ui_in, uio_out, uo_out} right now
 //   0x400  INPUT_BUF  WO   256-byte input buffer (64 x 32-bit words)
+//   0x500  TX_BUF     WO   256-byte transmit buffer (fb_tx_engine.v)
 //   0x800  OUTPUT_BUF RO   256-byte output buffer (64 x 32-bit words)
+//   0x1000 TX_CAP     RO   captured transmitter symbols (fb_tx_engine.v)
+// Addresses not listed read 0xDEADBEEF, as every address from 0x018 up to
+// 0x0FF did before the transmit engine existed.
 //
 // Frame Controller FSM:
 //   FC_IDLE -> FC_RESET -> FC_FEED -> FC_DRAIN -> FC_DONE -> FC_IDLE
+// (FC_RESET is skipped with CTRL[2] and for a decode chained to a transmit
+// run. A transmit run takes the pins away from a decode in progress.)
 // =============================================================================
 
 `default_nettype none
 
 module viterbi_axi_framebuf #(
-    parameter [31:0] HW_CONFIG = 32'h0
+    parameter [31:0] HW_CONFIG = 32'h0,
+    parameter [31:0] FEATURES  = 32'h0,   // bit 0 is set here
+    parameter [31:0] SRC_ID    = 32'h0
 ) (
     // AXI-Lite slave interface
     input  wire        S_AXI_ACLK,
@@ -92,6 +118,14 @@ module viterbi_axi_framebuf #(
     localparam ADDR_CAP_ENTRIES = 12'h00C;   // RO [16:0] ACS entries captured, [17] full
     localparam ADDR_CAP_STEPS   = 12'h010;   // RO [10:0] trellis steps (commits) captured
     localparam ADDR_HW_CONFIG   = 12'h014;   // RO {ver[1:0], G1[8:0], G0[8:0], D[7:0], K[3:0]}
+    localparam ADDR_FEATURES    = 12'h018;
+    localparam ADDR_SRC_ID      = 12'h01C;
+    localparam ADDR_TX_CTRL     = 12'h020;   // 0x020-0x03C: fb_tx_engine
+    localparam ADDR_RX_CFG      = 12'h040;
+    localparam ADDR_RX_SPLIT    = 12'h044;
+    localparam ADDR_PINS        = 12'h048;
+    // 0x500-0x5FC     : transmit buffer (fb_tx_engine)
+    // 0x1000-0x17FC   : captured transmitter symbols (fb_tx_engine)
     // 0x100-0x17F     : BER tester registers
     // 0x10000-0x13FFF : survivor bits, entry e -> word e/32, bit e%32
     // 0x14000-0x140FF : best state per step, step t -> word t/4, byte t%4
@@ -103,6 +137,13 @@ module viterbi_axi_framebuf #(
     // =========================================================================
     reg        ctrl_trigger;      // [0] auto-clears after FSM starts
     reg        ctrl_soft_reset;   // [1] manual soft reset
+    reg        ctrl_no_rst;       // [2] the trigger skips the rst_n pulse
+    reg        tx_start_r;        // CTRL[3] or TX_CTRL[0], one clock
+    reg        tx_abort_r;        // TX_CTRL[1], one clock
+    reg        rx_force0;         // RX_CFG[0]
+    reg        rx_early;          // RX_CFG[1]
+    reg        fc_aborted;        // STATUS[2]
+    reg [8:0]  rx_split;
     reg [8:0]  frame_len;         // input byte count (1-256, 0 = 256)
     reg        status_busy;
     reg        status_done;
@@ -147,11 +188,19 @@ module viterbi_axi_framebuf #(
     reg        fc_mode;         // mode bit
     reg        fc_rst_active;   // active during reset phase
     reg        fc_wait_ack;     // delay rd_idx increment after byte_valid pulse
+    reg        fc_hold_first;   // first byte offered with byte_valid held (RX_CFG[1])
 
     // =========================================================================
     // Auto-ack: detect rising edge of byte_out_valid from TT
     // =========================================================================
-    wire packer_valid = tt_uo_out[1];  // byte_out_valid
+    // Transmit engine (declared here, instantiated below)
+    wire       tx_pin, tx_drive_uio, tx_preempt, tx_rise, tx_chain;
+    wire [5:0] tx_ui;
+    wire [7:0] tx_uio;
+    wire [31:0] tx_rd_data, tx_cap_q;
+
+    // In transmit mode uo_out[1] is the transmitter's symbol valid
+    wire packer_valid = tt_uo_out[1] & ~tx_pin;  // byte_out_valid
     reg  pv_prev;
 
     always @(posedge S_AXI_ACLK) begin
@@ -166,17 +215,20 @@ module viterbi_axi_framebuf #(
     // =========================================================================
     // TT module input wiring
     // =========================================================================
-    // ui_in: [7]=mode, [6:5]=unused, [4]=read_ack, [3]=force_state0, [2:1]=sym, [0]=byte_valid
-    assign tt_ui_in = {
+    // ui_in: [7]=mode, [6]=transmit, [5]=unused, [4]=read_ack, [3]=force_state0,
+    //        [2:1]=sym, [0]=byte_valid. In transmit mode [5:0] belong to the
+    //        transmit engine.
+    assign tt_ui_in = tx_pin ? {fc_mode, 1'b1, tx_ui} : {
         fc_mode,              // [7] mode
-        2'b0,                 // [6:5] unused
+        2'b0,                 // [6:5] transmit off, read_en unused (uio_out is seen directly)
         auto_ack_pulse,       // [4] read_ack (auto-ack packer)
-        1'b0,                 // [3] force_state0
+        rx_force0,            // [3] force_state0
         2'b0,                 // [2:1] sym (unused in mode 1)
         fc_byte_valid         // [0] byte_valid
     };
 
-    assign tt_uio_in = input_bram[fc_rd_idx[7:0]];  // data byte from BRAM
+    // data byte from BRAM; the rate code and transmit bytes from the engine
+    assign tt_uio_in = tx_drive_uio ? tx_uio : input_bram[fc_rd_idx[7:0]];
 
     // TT reset: active low, asserted during FC_RESET phase or manual soft reset
     assign tt_rst_n = S_AXI_ARESETN & ~fc_rst_active & ~ctrl_soft_reset;
@@ -202,6 +254,8 @@ module viterbi_axi_framebuf #(
             fc_mode        <= 1'b0;
             fc_rst_active  <= 1'b0;
             fc_wait_ack    <= 1'b0;
+            fc_hold_first  <= 1'b0;
+            fc_aborted     <= 1'b0;
             status_busy    <= 1'b0;
             status_done    <= 1'b0;
             out_byte_count <= 8'd0;
@@ -213,16 +267,26 @@ module viterbi_axi_framebuf #(
             case (fc_state)
                 FC_IDLE: begin
                     if (ctrl_trigger) begin
-                        fc_state       <= FC_RESET;
                         fc_frame_len_r <= (frame_len == 9'd0) ? 9'd256 : frame_len;
                         fc_rd_idx      <= 9'd0;
-                        fc_rst_cnt     <= 4'd8;  // 8-cycle reset pulse
-                        fc_mode        <= 1'b0;  // mode=0 before transition
-                        fc_rst_active  <= 1'b1;
                         fc_wait_ack    <= 1'b0;
+                        fc_aborted     <= 1'b0;
                         status_busy    <= 1'b1;
                         status_done    <= 1'b0;
                         out_byte_count <= 8'd0;
+                        if (ctrl_no_rst) begin
+                            // no rst_n pulse: straight to Mode 1 and feeding
+                            fc_state      <= FC_FEED;
+                            fc_mode       <= 1'b1;
+                            fc_byte_valid <= rx_early;
+                            fc_hold_first <= rx_early;
+                        end else begin
+                            fc_state      <= FC_RESET;
+                            fc_rst_cnt    <= 4'd8;  // 8-cycle reset pulse
+                            fc_mode       <= 1'b0;  // mode=0 before transition
+                            fc_rst_active <= 1'b1;
+                            fc_hold_first <= 1'b0;
+                        end
                     end
                 end
 
@@ -238,9 +302,19 @@ module viterbi_axi_framebuf #(
                 end
 
                 FC_FEED: begin
+                    // First byte with byte_valid held (RX_CFG[1]): the chip takes
+                    // it on the first edge it is ready, which after transmit mode
+                    // is the first edge its receive path is out of reset.
+                    if (fc_hold_first) begin
+                        if (byte_in_ready) begin
+                            fc_hold_first <= 1'b0;
+                            fc_rd_idx     <= fc_rd_idx + 9'd1;
+                        end else
+                            fc_byte_valid <= 1'b1;
+                    end
                     // After a byte_valid pulse, advance rd_idx on the NEXT cycle
                     // (so data is stable on tt_uio_in while byte_valid is high)
-                    if (fc_wait_ack) begin
+                    else if (fc_wait_ack) begin
                         fc_rd_idx   <= fc_rd_idx + 9'd1;
                         fc_wait_ack <= 1'b0;
                     end else if (fc_rd_idx >= fc_frame_len_r) begin
@@ -277,6 +351,40 @@ module viterbi_axi_framebuf #(
 
                 default: fc_state <= FC_IDLE;
             endcase
+
+            // A transmit run takes the pins: whatever decode is in progress
+            // ends here, with the bytes it has produced so far (RX_SPLIT has
+            // the exact count once ui_in[6] is high).
+            if (tx_preempt) begin
+                fc_state      <= FC_IDLE;
+                fc_byte_valid <= 1'b0;
+                fc_rst_active <= 1'b0;
+                fc_wait_ack   <= 1'b0;
+                fc_hold_first <= 1'b0;
+                if (fc_state != FC_IDLE) begin
+                    status_busy    <= 1'b0;
+                    status_done    <= 1'b1;
+                    fc_aborted     <= 1'b1;
+                    out_byte_count <= fc_wr_idx[7:0];
+                end
+            end
+
+            // Decode chained to a transmit run: ui_in[6] falls on this edge and
+            // the frame in INPUT_BUF is fed with no rst_n pulse. Its output is
+            // appended to what the output buffer holds.
+            if (tx_chain) begin
+                fc_state       <= FC_FEED;
+                fc_frame_len_r <= (frame_len == 9'd0) ? 9'd256 : frame_len;
+                fc_rd_idx      <= 9'd0;
+                fc_mode        <= 1'b1;
+                fc_rst_active  <= 1'b0;
+                fc_wait_ack    <= 1'b0;
+                fc_byte_valid  <= rx_early;
+                fc_hold_first  <= rx_early;
+                fc_aborted     <= 1'b0;
+                status_busy    <= 1'b1;
+                status_done    <= 1'b0;
+            end
         end
     end
 
@@ -285,14 +393,24 @@ module viterbi_axi_framebuf #(
     // Resets on trigger (via fc_wr_idx_rst flag from register write block)
     // =========================================================================
     reg fc_wr_idx_rst;
+    wire out_cap = auto_ack_pulse && (fc_wr_idx < 9'd256);
 
     always @(posedge S_AXI_ACLK) begin
         if (!S_AXI_ARESETN || fc_wr_idx_rst || ctrl_soft_reset) begin
             fc_wr_idx <= 9'd0;
-        end else if (auto_ack_pulse && fc_wr_idx < 9'd256) begin
+        end else if (out_cap) begin
             output_bram[fc_wr_idx[7:0]] <= tt_uio_out;
             fc_wr_idx <= fc_wr_idx + 9'd1;
         end
+    end
+
+    // Output bytes in the buffer when transmit mode took over (a byte captured
+    // on the same edge counts)
+    always @(posedge S_AXI_ACLK) begin
+        if (!S_AXI_ARESETN)
+            rx_split <= 9'd0;
+        else if (tx_rise)
+            rx_split <= fc_wr_idx + {8'd0, out_cap};
     end
 
     // =========================================================================
@@ -358,6 +476,11 @@ module viterbi_axi_framebuf #(
         if (!S_AXI_ARESETN) begin
             ctrl_trigger    <= 1'b0;
             ctrl_soft_reset <= 1'b0;
+            ctrl_no_rst     <= 1'b0;
+            tx_start_r      <= 1'b0;
+            tx_abort_r      <= 1'b0;
+            rx_force0       <= 1'b0;
+            rx_early        <= 1'b0;
             frame_len       <= 9'd0;
             fc_wr_idx_rst   <= 1'b0;
         end else begin
@@ -366,6 +489,8 @@ module viterbi_axi_framebuf #(
                 ctrl_trigger <= 1'b0;
 
             fc_wr_idx_rst <= 1'b0;
+            tx_start_r    <= 1'b0;
+            tx_abort_r    <= 1'b0;
 
             // Process write when both address and data are ready
             if (aw_done && w_done && !S_AXI_BVALID) begin
@@ -376,8 +501,26 @@ module viterbi_axi_framebuf #(
                     if (S_AXI_WSTRB[0]) begin
                         ctrl_trigger    <= S_AXI_WDATA[0];
                         ctrl_soft_reset <= S_AXI_WDATA[1];
+                        ctrl_no_rst     <= S_AXI_WDATA[2];
+                        tx_start_r      <= S_AXI_WDATA[3];
                         if (S_AXI_WDATA[0])
                             fc_wr_idx_rst <= 1'b1;  // reset output index on trigger
+                    end
+                end
+                else if (aw_addr_r[11:0] == ADDR_TX_CTRL) begin
+                    if (S_AXI_WSTRB[0]) begin
+                        tx_start_r <= S_AXI_WDATA[0];
+                        tx_abort_r <= S_AXI_WDATA[1];
+                        // A run started on its own, with no decode in progress:
+                        // a decode chained to it writes its output from 0.
+                        if (S_AXI_WDATA[0] && fc_state == FC_IDLE)
+                            fc_wr_idx_rst <= 1'b1;
+                    end
+                end
+                else if (aw_addr_r[11:0] == ADDR_RX_CFG) begin
+                    if (S_AXI_WSTRB[0]) begin
+                        rx_force0 <= S_AXI_WDATA[0];
+                        rx_early  <= S_AXI_WDATA[1];
                     end
                 end
                 else if (aw_addr_r[11:0] == ADDR_FRAME_LEN) begin
@@ -440,6 +583,8 @@ module viterbi_axi_framebuf #(
                     S_AXI_RDATA <= cap_surv_q;
                 else if (ar_addr_r[16])
                     S_AXI_RDATA <= cap_best_q;
+                else if (ar_addr_r[15:11] == 5'b00010)             // 0x1000-0x17FF
+                    S_AXI_RDATA <= tx_cap_q;
                 else if (ar_addr_r[15:12] != 4'd0)
                     S_AXI_RDATA <= 32'hDEADBEEF;
                 else if (ar_addr_r[11:7] == 5'b00010)          // 0x100-0x17F
@@ -450,10 +595,22 @@ module viterbi_axi_framebuf #(
                     S_AXI_RDATA <= {21'd0, cap_steps};
                 else if (ar_addr_r[11:0] == ADDR_HW_CONFIG)
                     S_AXI_RDATA <= HW_CONFIG;
+                else if (ar_addr_r[11:0] == ADDR_FEATURES)
+                    S_AXI_RDATA <= FEATURES | 32'd1;
+                else if (ar_addr_r[11:0] == ADDR_SRC_ID)
+                    S_AXI_RDATA <= SRC_ID;
+                else if (ar_addr_r[11:5] == 7'b0000_001)           // 0x020-0x03F
+                    S_AXI_RDATA <= tx_rd_data;
+                else if (ar_addr_r[11:0] == ADDR_RX_CFG)
+                    S_AXI_RDATA <= {30'd0, rx_early, rx_force0};
+                else if (ar_addr_r[11:0] == ADDR_RX_SPLIT)
+                    S_AXI_RDATA <= {23'd0, rx_split};
+                else if (ar_addr_r[11:0] == ADDR_PINS)
+                    S_AXI_RDATA <= {tt_uio_in, tt_ui_in, tt_uio_out, tt_uo_out};
                 else if (ar_addr_r[11:0] == ADDR_CTRL)
-                    S_AXI_RDATA <= {30'd0, ctrl_soft_reset, ctrl_trigger};
+                    S_AXI_RDATA <= {29'd0, ctrl_no_rst, ctrl_soft_reset, ctrl_trigger};
                 else if (ar_addr_r[11:0] == ADDR_STATUS)
-                    S_AXI_RDATA <= {16'd0, out_byte_count, 6'd0, status_done, status_busy};
+                    S_AXI_RDATA <= {16'd0, out_byte_count, 5'd0, fc_aborted, status_done, status_busy};
                 else if (ar_addr_r[11:0] == ADDR_FRAME_LEN)
                     S_AXI_RDATA <= {23'd0, frame_len};
                 else if (ar_addr_r[11:0] >= ADDR_OUT_BASE && ar_addr_r[11:0] <= ADDR_OUT_END) begin
@@ -472,6 +629,36 @@ module viterbi_axi_framebuf #(
             end
         end
     end
+
+    // =========================================================================
+    // Transmit engine
+    // =========================================================================
+    wire        reg_wr = aw_done && w_done && !S_AXI_BVALID && (aw_addr_r[17:12] == 6'd0);
+
+    fb_tx_engine u_tx (
+        .clk         (S_AXI_ACLK),
+        .resetn      (S_AXI_ARESETN),
+        .soft_reset  (ctrl_soft_reset),
+        .wr_en       (reg_wr),
+        .wr_addr     (aw_addr_r[11:0]),
+        .wr_data     (S_AXI_WDATA),
+        .wr_strb     (S_AXI_WSTRB),
+        .rd_addr     (ar_addr_r[11:0]),
+        .rd_data     (tx_rd_data),
+        .cap_rd_word (S_AXI_ARADDR[10:2]),
+        .cap_rd_q    (tx_cap_q),
+        .start       (tx_start_r),
+        .abort       (tx_abort_r),
+        .fc_trigger  (ctrl_trigger),
+        .tt_uo_out   (tt_uo_out),
+        .tx_pin      (tx_pin),
+        .drive_uio   (tx_drive_uio),
+        .tx_ui       (tx_ui),
+        .tx_uio      (tx_uio),
+        .fc_preempt  (tx_preempt),
+        .tx_rise     (tx_rise),
+        .chain_start (tx_chain)
+    );
 
     // =========================================================================
     // BER tester register bus
