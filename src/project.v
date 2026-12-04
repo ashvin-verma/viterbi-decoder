@@ -59,28 +59,28 @@ module tt_um_ashvin_viterbi #(
   // Reset (active-high for internal modules)
   wire rst_i = ~rst_n;
 
-  // Receive-path hold for transmit mode. ui_in[6] is an ordinary pin that may
-  // change at any time, and the core's control flops have an asynchronous
-  // reset, so the hold is set by ui_in[6] at once but released by clk: rx_hold
-  // falls after the second rising clock edge that finds ui_in[6] low. That
-  // gives the core a reset release timed against clk, and the synchronously
-  // reset parts (unpacker, packer, write pointer) at least two edges of reset,
-  // also for a pulse on ui_in[6] shorter than a clock. While the hold lasts the
-  // host is shown "not ready" (rx_sym_ready, Mode 1 byte_in_ready), so it
-  // offers nothing to a receive path that would drop it.
+  // Receive-path reset: rst_n and transmit mode (ui_in[6]). Both are pins that
+  // may change at any time relative to clk, and the core's control flops have
+  // an asynchronous reset, so the hold is set by either one at once but
+  // released by clk: rx_hold falls after the second rising clock edge that
+  // finds rst_n high and ui_in[6] low. The core's reset release is then timed
+  // against clk (recovery/removal from these two flops are checked by STA),
+  // rather than reaching its ~70 async flops through the reset buffer tree up
+  // to ~20 ns apart, and the synchronously reset parts (unpacker, packer,
+  // write pointer) get at least two edges of reset, also for a pulse shorter
+  // than a clock. While the hold lasts the host is shown "not ready"
+  // (rx_sym_ready, Mode 1 byte_in_ready), so it offers nothing to a receive
+  // path that would drop it.
   //
-  // rst_n does not go through these flops, so its timing is as before. They
-  // have no reset of their own: two clocks with ui_in[6] low clear them, and
-  // until then rst_n covers for them (after power-up, if rst_n is low for
-  // less than two clocks, the receive path may stay held, and not ready, for
-  // up to two clocks more).
+  // The transmitter (ccsds_tx) keeps its own reset, rst_n | ~ui_in[6].
+  wire hold_set = rst_i | tx;
   reg [1:0] rx_hold_q;
-  always @(posedge clk or posedge tx) begin
-    if (tx) rx_hold_q <= 2'b11;
-    else    rx_hold_q <= {rx_hold_q[0], 1'b0};
+  always @(posedge clk or posedge hold_set) begin
+    if (hold_set) rx_hold_q <= 2'b11;
+    else          rx_hold_q <= {rx_hold_q[0], 1'b0};
   end
   wire rx_hold = rx_hold_q[1];
-  wire rx_rst  = rst_i | rx_hold;
+  wire rx_rst  = rx_hold;
 
   // ---------------------------------------------------------------
   // Internal signals for Viterbi core

@@ -92,6 +92,13 @@ This is the code a CCSDS or Voyager transmitter sends, including this chip's own
 - After `ui_in[6]` falls, the receive path restarts as after `rst_n`.
 - It shows not-ready (and busy in Mode 1) for two more clock edges, so a host must wait for ready before sending.
 
+### Pin timing
+
+- **Inputs:** the inputs have no synchronizers. Change them on the falling clock edge, or at least 5 ns after the rising edge and at least 15 ns before the next one.
+- **Outputs:** they settle up to about 25 ns after the rising clock edge (slow corner, at the project pins; add the TT mux delay). Sample them just before the next rising edge.
+- **Reset:** after `rst_n` rises, as after `ui_in[6]` falls, the receive path stays in reset for two more rising edges and shows not-ready. Wait for ready (`uo_out[2]`, or `uo_out[0]` in Mode 1) before sending.
+- **Supply:** the core runs from 3.3 V.
+
 ## How to test
 
 All interfaces are plain valid/ready handshakes on the TT pins. A microcontroller (such as the RP2040 on the TT demo board) or an FPGA can drive them at any clock up to 14.3 MHz.
