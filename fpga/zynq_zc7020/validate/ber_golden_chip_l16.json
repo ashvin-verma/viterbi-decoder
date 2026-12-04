@@ -1,0 +1,53 @@
+{
+ "config": {
+  "k": 7,
+  "d": 32,
+  "g0": 79,
+  "g1": 109,
+  "lanes": 16,
+  "ber_wm": 4,
+  "ber_txpar": true
+ },
+ "runs": [
+  {
+   "thresh": 85899345,
+   "maxbits": 19200,
+   "seed": 305419896,
+   "bits": 19200,
+   "errs": 0,
+   "flips": 812,
+   "chbits": 39424,
+   "cycles": 83735
+  },
+  {
+   "thresh": 193273528,
+   "maxbits": 19200,
+   "seed": 3237998097,
+   "bits": 19200,
+   "errs": 51,
+   "flips": 1835,
+   "chbits": 39424,
+   "cycles": 83735
+  },
+  {
+   "thresh": 300647710,
+   "maxbits": 19200,
+   "seed": 195948557,
+   "bits": 19200,
+   "errs": 426,
+   "flips": 2902,
+   "chbits": 39424,
+   "cycles": 83735
+  },
+  {
+   "thresh": 429496729,
+   "maxbits": 19200,
+   "seed": 1592614637,
+   "bits": 19200,
+   "errs": 2042,
+   "flips": 3969,
+   "chbits": 39424,
+   "cycles": 83735
+  }
+ ]
+}
