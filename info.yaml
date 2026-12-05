@@ -1,9 +1,9 @@
 # Tiny Tapeout project information
 project:
-  title:        "Viterbi Decoder"      # Project title
+  title:        "Voyager-code Viterbi decoder + CCSDS transmitter"      # Project title
   author:       "Ashvin Verma"      # Your name
   discord:      "ashverma"      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "K=7 (171/133) Viterbi decoder, 64 states, traceback 32, raw-symbol and byte-batch modes; plus a CCSDS transmitter: sync marker, randomizer, RS(255,223), punctured conv code"      # One line description of what your project does
+  description:  "Decodes Voyager's K=7 rate-1/2 (171/133) convolutional code, and transmits it CCSDS-style with the RS(255,223) outer code Voyager 2 used at Uranus and Neptune: sync marker, randomizer, puncturing"      # One line description of what your project does
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
   clock_hz:     14285714       # Clock frequency in Hz (or 0 if not applicable)
 

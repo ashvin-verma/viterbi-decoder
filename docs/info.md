@@ -9,9 +9,11 @@ You can also include images in this folder and reference them in the markdown. E
 
 ## How it works
 
-The chip has two halves that share one 2x2 tile:
+Voyager 1 and 2 protect their telemetry with a K=7, rate-1/2 convolutional code with generators 171/133 (octal). The spacecraft only encode; Viterbi decoders at NASA's Deep Space Network decode on the ground. For the Uranus and Neptune encounters, Voyager 2 added a Reed-Solomon (255,223) outer code, and CCSDS later standardised that pairing.
 
-- a **Viterbi decoder** for the K=7, rate-1/2 convolutional code with generators 171/133 (octal), the one used by CCSDS and many radios;
+This chip holds both ends of such a link, in two halves that share one 2x2 tile:
+
+- a **Viterbi decoder** for Voyager's K=7 code, which CCSDS, Wi-Fi (802.11a/g) and DVB-S also use;
 - a **CCSDS telemetry transmitter**: attached sync marker, pseudo-randomizer, Reed-Solomon (255,223), and the same convolutional code with optional puncturing.
 
 `ui_in[7]` selects the decoder interface: 0 = raw symbols, 1 = byte batch. `ui_in[6]` = 1 switches to the transmitter.
