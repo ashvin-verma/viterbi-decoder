@@ -66,13 +66,14 @@ module tt_um_viterbi_core #(
     // Control state: IDLE -(symbol)-> INIT -> SWEEP (S cycles) [-> WAIT] ->
     // COMMIT -> WRITE -> IDLE. One flop per state except IDLE, which is "no
     // flop set". So every value of the register is a state, or several states
-    // at once that each run on and out by themselves (nothing enters while any
-    // is set): a register upset costs some symbols but cannot strand the
-    // machine. A one-hot register with a flop for IDLE can be left with no
-    // flop set and no way out, and that is what synthesis makes of an enum:
-    // the default arm of a case does not survive FSM extraction.
+    // at once that each run on and out by themselves (no symbol enters while
+    // any is set, but for one clock after an upset of rdy_q, and what enters
+    // then runs out like the rest): a register upset costs some symbols but
+    // cannot strand the machine. A one-hot register with a flop for IDLE can
+    // be left with no flop set and no way out, and that is what synthesis
+    // makes of an enum: the default arm of a case does not survive FSM
+    // extraction.
     logic st_init, st_sweep, st_wait, st_commit, st_write;
-    wire  st_idle = !(st_init || st_sweep || st_wait || st_commit || st_write);
 
     // The traceback of symbol t runs during the sweep of symbol t+1. It takes
     // ROWS cycles and that sweep S: if ROWS <= S the burst is over, and the
@@ -141,9 +142,25 @@ module tt_um_viterbi_core #(
     //     traceback_v2), so the pointer stays where it is until the burst is
     //     over (adv_pend), not until the next symbol is taken.
     //   * The start state was loaded when the burst began, a cycle or more
-    //     before a symbol can be taken (tb_start is high in WRITE; the term
-    //     below repeats that).
-    assign rx_sym_ready = st_idle && !tb_start;
+    //     before a symbol can be taken (tb_start is high in WRITE, and ready
+    //     is low then).
+    //
+    // Ready is "no state flag set and tb_start low", taken from a flop of its
+    // own. Decoded from the flags, uo_out[2] could pulse high for a few ns
+    // inside a clock where one flag hands over to the next (INIT -> SWEEP,
+    // SWEEP -> COMMIT, COMMIT -> WRITE) whenever the falling flag beats the
+    // rising one. rdy_q is the same function a clock early, from the
+    // next-state terms below: st_init comes from accept_sym, st_sweep from
+    // st_init or st_sweep, st_wait and st_commit from sweep_end (st_sweep or
+    // st_wait), st_write and tb_start only from st_commit. That holds from any
+    // register value, so rdy_q agrees with the flags one clock after any
+    // upset, its own included.
+    logic rdy_q;
+    always_ff @(posedge clk or posedge rst) begin
+        if (rst) rdy_q <= 1'b1;
+        else     rdy_q <= !(accept_sym || st_init || st_sweep || st_wait || st_commit);
+    end
+    assign rx_sym_ready = rdy_q;
     assign accept_sym   = rx_sym_valid && rx_sym_ready;
     assign commit_ok    = TB_FITS || (!tb_busy && !adv_pend);
     assign last_idx     = (sweep_idx == S-1);
@@ -151,7 +168,7 @@ module tt_um_viterbi_core #(
     assign pm_rd_shift  = st_sweep && sweep_idx[0];  // next predecessor pair
     assign swap_banks   = st_commit;
 
-    // FSM (see st_idle above for the coding)
+    // FSM (see the state flags above for the coding)
     wire sweep_end = (st_sweep && last_idx) || st_wait;   // all S states done
     always_ff @(posedge clk or posedge rst) begin
         if (rst) begin

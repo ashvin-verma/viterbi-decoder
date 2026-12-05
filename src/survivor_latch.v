@@ -13,6 +13,8 @@
 //     least a cycle before clr_strobe rises. The decode is settled whenever a
 //     strobe is high or changing, and while the decode is changing both
 //     strobes are low, which holds every enable off whatever the decode does.
+//     (The only other move is ptr_bad below, which puts a pointer that names
+//     no row back on row 0; without an upset the pointer always names a row.)
 //   * The core keeps surv_row stable for at least one cycle before the
 //     strobes rise and after they fall.
 //
