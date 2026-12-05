@@ -73,7 +73,12 @@ module tt_um_viterbi_core #(
     // be left with no flop set and no way out, and that is what synthesis
     // makes of an enum: the default arm of a case does not survive FSM
     // extraction.
+    // st_write is read by nothing in the design since ready comes from rdy_q;
+    // it names WRITE for the testbench monitor (test/tb.v), and synthesis
+    // merges it with surv_wr_strobe, which is the same flop.
+    /* verilator lint_off UNUSEDSIGNAL */
     logic st_init, st_sweep, st_wait, st_commit, st_write;
+    /* verilator lint_on UNUSEDSIGNAL */
 
     // The traceback of symbol t runs during the sweep of symbol t+1. It takes
     // ROWS cycles and that sweep S: if ROWS <= S the burst is over, and the

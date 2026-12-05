@@ -1798,6 +1798,8 @@ async def test_upset_recovery(dut):
         ("commit state during a sweep",         lambda: in_sweep(S // 4),     core.st_commit,     1),
         ("write state during a sweep",          lambda: in_sweep(1),          core.st_write,      1),
         ("init state during a sweep",           lambda: in_sweep(S // 2),     core.st_init,       1),
+        ("ready shown during a sweep",          lambda: in_sweep(S // 2),     core.rdy_q,         1),
+        ("ready lost as the symbol ends",       lambda: val(core.st_write),   core.rdy_q,         0),
         ("commit state lost",                   lambda: val(core.sweep_end) and val(core.commit_ok),
                                                                               core.st_commit,     0),
         ("traceback dropped mid-burst",         in_burst,                     tb.busy,            0),
