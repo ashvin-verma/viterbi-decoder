@@ -160,14 +160,20 @@ module hsv_nodesync #(
     hsv_creg #(.C(C), .W(AW)) u_wcnt (.clk(clk), .rst(rst), .en(in_valid),  .d(wcnt + 1'b1), .q(wcnt));
     hsv_creg #(.C(C), .W(AW)) u_rcnt (.clk(clk), .rst(rst), .en(dec_valid), .d(rcnt + 1'b1), .q(rcnt));
     wire [AWT-1:0] wcnt_x = wcnt, rcnt_x = rcnt;
-    reg            w_v = 1'b0;
-    reg [AWT-1:0]  w_a = {AWT{1'b0}}, r_a = {AWT{1'b0}};
-    reg [3:0]      w_d = 4'd0;
+    // written two clocks after in_valid: the first register is one the
+    // decoder has as well, the second stands at the block RAM
+    reg            w_v0 = 1'b0;
+    reg [AWT-1:0]  w_a0 = {AWT{1'b0}}, r_a = {AWT{1'b0}};
+    reg [3:0]      w_d0 = 4'd0;
+    (* keep = "true", shreg_extract = "no" *) reg           w_v = 1'b0;
+    (* keep = "true", shreg_extract = "no" *) reg [AWT-1:0] w_a = {AWT{1'b0}};
+    (* keep = "true", shreg_extract = "no" *) reg [3:0]     w_d = 4'd0;
     wire [3:0]     r_d;            // {hard0, kept0, hard1, kept1}
     always @(posedge clk) begin
-        w_v <= in_valid & ~rst;
-        w_a <= (wcnt_x << CB) | ph_x;
-        w_d <= {in_s0[3], |in_s0[2:0], in_s1[3], |in_s1[2:0]};
+        w_v0 <= in_valid & ~rst;
+        w_a0 <= (wcnt_x << CB) | ph_x;
+        w_d0 <= {in_s0[3], |in_s0[2:0], in_s1[3], |in_s1[2:0]};
+        w_v <= w_v0; w_a <= w_a0; w_d <= w_d0;
         r_a <= (rcnt_x << CB) | ph_x;
     end
     hsv_sdpram #(.AW(AWT), .DW(4), .OREG(1), .STYLE("block"), .RWCOLL("no")) u_ram

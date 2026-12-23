@@ -97,7 +97,18 @@ module ccsds_fsync #(
     reg [6:0]    byt = 7'd0;
     reg [2:0]    mcnt = 3'd0;
     wire         m_same = inv ? m_i : m_n;
-    wire         last_byte = (rem == {LW{1'b0}});
+    // The comparisons are registers, so that a decision is two LUTs deep. The
+    // bit counters' flags are made together with the count. rem and mcnt
+    // change at the end of a byte or marker and are looked at 8 bits later at
+    // the earliest: their flags may be a clock behind.
+    reg          bcnt7 = 1'b0, acnt31 = 1'b0;
+    reg          last_byte = 1'b0, last_miss = 1'b0;
+    reg [LW-1:0] fb_m1 = {LW{1'b0}};
+    always @(posedge clk) begin
+        fb_m1     <= frame_bytes - 1'b1;
+        last_byte <= (rem == {LW{1'b0}});
+        last_miss <= (mcnt == MISS - 1);
+    end
 
     always @(posedge clk) begin
         out_valid <= 1'b0; hit <= 1'b0; miss <= 1'b0;
@@ -107,27 +118,29 @@ module ccsds_fsync #(
             if (st == S_SEARCH) begin
                 if (m_n | m_i) begin
                     inv <= m_i; st <= S_CHECK; hit <= 1'b1;
-                    in_asm <= 1'b0; bcnt <= 3'd0; rem <= frame_bytes - 1'b1; first <= 1'b1; mcnt <= 3'd0;
+                    in_asm <= 1'b0; bcnt <= 3'd0; bcnt7 <= 1'b0; rem <= fb_m1; first <= 1'b1; mcnt <= 3'd0;
                 end
             end else if (!in_asm) begin
                 byt  <= {byt[5:0], b4 ^ inv};
                 bcnt <= bcnt + 3'd1;
-                if (bcnt == 3'd7) begin
+                bcnt7 <= (bcnt == 3'd6);
+                if (bcnt7) begin
                     out_valid <= 1'b1; out_byte <= {byt, b4 ^ inv};
                     out_first <= first; out_last <= last_byte;
                     first <= 1'b0;
                     rem   <= rem - 1'b1;
-                    if (last_byte) begin in_asm <= 1'b1; acnt <= 5'd0; end
+                    if (last_byte) begin in_asm <= 1'b1; acnt <= 5'd0; acnt31 <= 1'b0; end
                 end
             end else begin
                 acnt <= acnt + 5'd1;
-                if (acnt == 5'd31) begin
-                    in_asm <= 1'b0; bcnt <= 3'd0; rem <= frame_bytes - 1'b1; first <= 1'b1;
+                acnt31 <= (acnt == 5'd30);
+                if (acnt31) begin
+                    in_asm <= 1'b0; bcnt <= 3'd0; bcnt7 <= 1'b0; rem <= fb_m1; first <= 1'b1;
                     if (m_same) begin
                         hit <= 1'b1; mcnt <= 3'd0; st <= S_LOCK; lock <= 1'b1;
                     end else begin
                         miss <= 1'b1;
-                        if (st == S_CHECK || mcnt == MISS - 1) begin
+                        if (st == S_CHECK || last_miss) begin
                             st <= S_SEARCH; lock <= 1'b0;
                         end else mcnt <= mcnt + 3'd1;
                     end

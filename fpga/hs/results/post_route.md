@@ -1,0 +1,24 @@
+# Post-route results, xc7z020clg400-1, Vivado 2024.2
+
+Every implementation run that finished, in the order it was made. Fmax is
+1 / (target period - worst setup slack) at the slow corner; hold was met in all of
+them. LUT = slice LUTs, BRAM = RAMB36 + RAMB18, all after routing.
+
+## Out of context (one block behind a clock buffer, no I/O, no processor)
+
+| run | block | target ns | Fmax MHz | LUT | FF | BRAM | DSP | note |
+|---|---|---|---|---|---|---|---|---|
+| core_a2_p2576 | decoder, ARCH 2 | 2.576 | 364.3 | 1844 | 3403 | 4+0 | 0 | first version; block RAM mode limits it to 340 |
+| core_a2_r2 | decoder, ARCH 2 | 2.576 | 365.6 | 1837 | 3488 | 4+0 | 0 | branch metrics fan out over registers, fast block RAM mode |
+| core_a0_r2 | decoder, ARCH 0 | 3.4 | 231.1 | 1812 | 2163 | 2+0 | 0 | one stream, compare-select-add in one clock |
+| core_a1_r2 | decoder, ARCH 1 | 2.9 | 230.8 | 1812 | 2172 | 2+0 | 0 | synthesis had merged the speculative adders: same as ARCH 0 |
+| core_a2_r3pb | decoder, ARCH 2 | 2.576 | 356.5 | 1869 | 3453 | 4+0 | 0 | write stage turned into shift registers |
+| core_a1_r3 | decoder, ARCH 1 | 3.0 | 280.5 | 2839 | 2193 | 2+0 | 0 | one stream, speculative adders |
+| core_a2_r4 | decoder, ARCH 2 | 2.576 | 376.1 | 1836 | 5598 | 4+0 | 0 | a copy of the candidates per successor (COPY 1) |
+| rs_r1 | Reed-Solomon decoder | 5.0 | 210.4 | 1612 | 1616 | 0+3 | 0 | |
+| ber1_r1 | BER tester, 1 lane, COPY 1 | 2.576 | 360.1 | 2583 | 6922 | 9+1 | 4 | |
+| core_a2_r5pb | decoder, ARCH 2 | 2.576 | 381.2 | 1836 | 5599 | 4+0 | 0 | COPY 1, inside one clock region |
+| rx_r1 | receive chain, 2 streams | 2.576 / 5.0 | 300.0 / 207.5 | 5641 | 9578 | 8+6 | 0 | decoder clock / byte clock |
+| ber8_r1 | BER tester, 8 lanes | 2.7 | 277.8 | 20654 | 37483 | 56+4 | 32 | no floorplan, DSP to quantiser without a fabric register |
+| rx_r2 | receive chain, 2 streams | 2.576 / 5.0 | 336.0 / 205.7 | 5647 | 9621 | 8+6 | 0 | registered FIFO full flag, pipelined node sync; critical: frame sync counters |
+| ber12_r2pb | BER tester, 12 lanes | 2.8 | 294.5 | 31015 | 56826 | 84+6 | 48 | three lanes per clock region; critical: reset of the noise generators (350 loads), next -0.31 ns |
