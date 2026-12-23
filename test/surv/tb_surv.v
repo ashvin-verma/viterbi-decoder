@@ -12,7 +12,11 @@ module tb_surv;
   wire [2*DW-1:0] dbt = (DOUBTW > 0) ? x[3:0] : 0;
   localparam G0 = (K==5) ? 'o23 : (K==6) ? 'o65 : (K==9) ? 'o561 : 'o117;
   localparam G1 = (K==5) ? 'o35 : (K==6) ? 'o57 : (K==9) ? 'o753 : 'o155;
+`ifdef GL        // a synthesised netlist: the parameters are in it
+  viterbi_core_ip dut (
+`else
   viterbi_core_ip #(.K(K), .ROWS(ROWS), .NDEC(NDEC), .PACK(PACK), .DOUBTW(DOUBTW), .G0_OCT(G0), .G1_OCT(G1)) dut (
+`endif
     .clk(clk), .rst(rst), .rx_sym_valid(v), .rx_sym_ready(rdy), .rx_sym(x[5:4]), .rx_doubt(dbt),
     .force_state0(1'b0), .dec_bit_valid(bv), .dec_bit(b), .sym_cost(cost), .sym_done(done));
   initial begin
