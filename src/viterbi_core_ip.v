@@ -272,12 +272,12 @@ module viterbi_core_ip #(
       tb_a <= (force_state0 | force_q) ? '0 : best_a;
       tb_p <= p;
       tb_q <= q;
-    end else if (tb_busy) begin
+    end else begin                       // runs on idly after the burst
       tb_a <= tb_nx;
       tb_p <= (tb_p == '0) ? PW'(M - 1) : tb_p - 1'b1;
       if (tb_p == '0) tb_q <= (tb_q == '0) ? QW'(Q - 1) : tb_q - 1'b1;
     end
-    if (tb_busy) out_b <= |(tb_nx & tb_flip);
+    if (tb_busy & tb_end) out_b <= |(tb_nx & tb_flip);
   end
   assign dec_bit_valid = out_v;
   assign dec_bit       = out_b;

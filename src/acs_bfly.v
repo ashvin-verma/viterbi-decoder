@@ -6,11 +6,17 @@
 // branch and its complement are the only two in a butterfly. With the metrics
 // kept in place (pm_mem) each result either stays with the metric at its own
 // address (branch symbol e, cost bm_e) or takes the partner's (symbol ~e, cost
-// bm_n). dec = 1: the partner's was smaller. The address itself wins ties.
+// bm_n). dec = 1: the partner's was smaller. The address itself wins ties:
+//     dec0 = pm1 + bm_n < pm0 + bm_e  <=>    pm1 - pm0  < bm_e - bm_n
+//     dec1 = pm0 + bm_n < pm1 + bm_e  <=>  -(pm1 - pm0) < bm_e - bm_n
+// so one subtraction of metrics serves both compares, and only the winner is
+// added up.
 //
 // delta is the minimum over all metrics being read; it is subtracted from
 // everything written. The minimum itself follows a branch of cost at most
 // (bm_e + bm_n)/2, so delta never needs more bits than one soft magnitude.
+// A winner is never less than delta, so nothing goes below 0; the user picks W
+// so that nothing goes above (see viterbi_core_ip).
 module acs_bfly #(
     parameter int W  = 5,    // metric
     parameter int BW = 3,    // branch cost
@@ -26,14 +32,16 @@ module acs_bfly #(
     output wire          dec0,
     output wire          dec1
 );
-  wire [W:0] own0 = {1'b0, pm0} + (W+1)'(bm_e);
-  wire [W:0] oth0 = {1'b0, pm1} + (W+1)'(bm_n);
-  wire [W:0] own1 = {1'b0, pm1} + (W+1)'(bm_e);
-  wire [W:0] oth1 = {1'b0, pm0} + (W+1)'(bm_n);
-  assign dec0 = oth0 < own0;
-  assign dec1 = oth1 < own1;
-  assign nx0  = W'((dec0 ? oth0 : own0) - (W+1)'(delta));
-  assign nx1  = W'((dec1 ? oth1 : own1) - (W+1)'(delta));
+  wire signed [W:0]  diff = $signed({1'b0, pm1}) - $signed({1'b0, pm0});
+  wire signed [BW:0] lim  = $signed({1'b0, bm_e}) - $signed({1'b0, bm_n});
+  assign dec0 = diff < lim;
+  assign dec1 = diff > -lim;
+
+  // branch cost less delta, modulo 2^W: the sum with the metric is in range
+  wire [W-1:0] add_e = W'(bm_e) - W'(delta);
+  wire [W-1:0] add_n = W'(bm_n) - W'(delta);
+  assign nx0 = (dec0 ? pm1 : pm0) + (dec0 ? add_n : add_e);
+  assign nx1 = (dec1 ? pm0 : pm1) + (dec1 ? add_n : add_e);
 endmodule
 
 `default_nettype wire

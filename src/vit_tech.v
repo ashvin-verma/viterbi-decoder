@@ -50,8 +50,9 @@ module vit_word #(
     output wire [W-1:0] q
 );
 `ifdef VITERBI_GF180
-  // mux2_2 with its output fed back: a static latch, 32.9 um2 against 43.9 for
-  // latq_1 (see survivor_latch.v).
+  // mux2_2 with its output fed back: a static latch, transparent while S is
+  // high, 32.9 um2 against 43.9 for latq_1. The same circuit, enable gate and
+  // polarity as the survivor bits of the first chip (survivor_latch.v).
   wire en;
   gf180mcu_fd_sc_mcu7t5v0__and2_1 u_en (.A1(pulse), .A2(sel), .Z(en));
   genvar b;
