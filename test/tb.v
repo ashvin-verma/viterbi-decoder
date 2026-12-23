@@ -249,7 +249,9 @@ module tb ();
       if (chk_w_half[chk_h] && !chk_rst && chk_lent == chk_lent_q &&
           chk_a[4*chk_h +: 4] != chk_a_q[4*chk_h +: 4])
         core_check_fail("metric word select changed into its write pulse");
-    if (chk_w_row && chk_row != chk_row_q)
+    // (The row select likewise, when the reset falls into COMMIT: no traceback
+    // starts until every row has been written again.)
+    if (chk_w_row && !chk_rst && chk_row != chk_row_q)
       core_check_fail("survivor row select changed into its write pulse");
     // Nothing reads a word in the cycle it is written.
     if (chk_rd && (chk_w_half[chk_c0] || chk_w_half[2 + (chk_c0 ^ chk_f0)]))
