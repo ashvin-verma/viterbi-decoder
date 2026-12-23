@@ -46,6 +46,17 @@ module tt_um_ashvin_viterbi2 #(
   end
   wire rx_hold = rx_hold_q[1];
 
+  // Transmit mode as the path-metric memory sees it, a clock after the pin, so
+  // that no path leads from the pin into the address decoders. The transmitter
+  // leaves reset on that same clock edge and first touches the memory in the
+  // cycle after it; back in receive mode the decoder is held for two clocks,
+  // so it starts after the memory has returned. A write pulse left over from
+  // the other side can land in the first cycle after either change: the
+  // decoder's first sweep and the first byte of a frame both write every word
+  // without reading it.
+  reg tx_q;
+  always @(posedge clk) tx_q <= tx;
+
   // Receive options, taken while the receive path is held.
   reg [2:0] rx_rate;
   reg       rx_g2inv;
@@ -79,7 +90,7 @@ module tt_um_ashvin_viterbi2 #(
     .force_state0(ui_in[3] & ~tx),
     .dec_bit_valid(dec_valid), .dec_bit(dec_bit),
     .sym_cost(sym_cost), .sym_done(sym_done),
-    .lend(tx), .lend_cnt(par_cnt[K-3:0]), .lend_run(par_run), .lend_wr(par_wr), .lend_rd(par_rd)
+    .lend(tx_q), .lend_cnt(par_cnt[K-3:0]), .lend_run(par_run), .lend_wr(par_wr), .lend_rd(par_rd)
   );
 
   // Metric growth of the symbol before, held for a symbol time.
