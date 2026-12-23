@@ -25,12 +25,14 @@ This is the second version of the design. The first, with a hard-decision decode
 
 - 64 states, 3-bit soft input (a hard bit and a 2-bit doubt per code bit), decision depth 30 symbols.
 - One add-compare-select unit does one butterfly (two states) per clock: 34 clocks per received symbol, and each symbol yields one decoded bit. That is 490 kbit/s at 16.7 MHz (GF180 build) and 1.47 Mbit/s at 50 MHz (Sky130 build), the clocks both builds are signed off at.
-- The path metrics are kept in latches, one copy, updated in place: each butterfly overwrites the two metrics it read. Metrics are 5 bits, normalised every symbol, and never saturate, so streams can run without limit.
+- The path metrics are kept in latches, one copy, updated in place: each butterfly overwrites the two metrics it read. Metrics are 4 bits, normalised every symbol, so streams can run without limit. A metric that would pass 15 is held at 15 (see Soft input for what that costs).
 - The 24 x 64 survivor bits are stored in latches. The traceback of a symbol runs while the next one is swept.
 - Decoded bits come out in order: output bit k is information bit k.
 - After reset, the first bit comes out after 30 symbols, and N symbols give N - 29 bits. The bit of the last symbol is out 59 clocks after that symbol was taken. To push out the last bits of a frame, send 29 extra symbols after it.
 
-**Soft input.** For each code bit the host gives the hard decision and a doubt: 0 = sure, 1, 2, 3 = no idea (an erasure). A disagreeing bit costs 3 - doubt. With a received sample y scaled so that the noiseless signal is +1 or -1, doubt = 3 - min(round(|y| / 0.4), 3) is close to the best 3-bit quantiser. In simulation of this decoder, soft input needs about 4.5 dB Eb/N0 for a bit error rate of 1e-5, against about 6.5 dB for the hard-decision first version. Leave the doubts at 0 for hard decisions.
+**Soft input.** For each code bit the host gives the hard decision and a doubt: 0 = sure, 1, 2, 3 = no idea (an erasure). A disagreeing bit costs 3 - doubt. With a received sample y scaled so that the noiseless signal is +1 or -1, doubt = 3 - min(round(|y| / 0.4), 3) is close to the best 3-bit quantiser. In simulation of this decoder, soft input needs about 4.5 dB Eb/N0 for a bit error rate of 1e-5, against about 6.5 dB for the hard-decision first version. For hard decisions, give every bit a doubt of 1 (`uio[3:0]` = 0101).
+
+**Metric saturation.** A metric held at 15 can change the output only when the errors of one error event add up to 15 or more, counting 3 - doubt for each wrong bit: five confidently wrong bits, more than the code corrects anyway. This is proved. In 9e9 simulated symbols on a noisy channel (0 to 5 dB), no output bit differed from a decoder with unbounded metrics. If no doubt is ever 0, and at every punctured rate, saturation never changes an output bit. Hard decisions with doubt 1 therefore decode exactly as with unbounded metrics. With doubt 0 they would give 0.1 to 0.4 % more bit errors.
 
 **Symbol format.** Each received symbol is two bits:
 
@@ -45,7 +47,7 @@ CCSDS sends C2 inverted at rate 1/2. The receive option "C2 inverted" undoes tha
 
 **force_state0** (`ui_in[3]`, decoder modes): while high, traceback starts from state 0 instead of the best-metric state. Hold it high while flushing a frame that ends in 6 zero tail bits.
 
-**Metric growth** (`uo_out[7:6]`): how much the best path metric grew in the last symbol, 0 to 3, held for a symbol time. It is 0 on a clean stream and grows with the noise: a link-quality signal for the host.
+**Metric growth** (`uo_out[7:6]`): how much the best path metric grew in the last symbol, 0 to 3, held for a symbol time. It is 0 on a clean stream and grows with the noise: a link-quality signal for the host. A disagreeing bit adds 3 - doubt to it (2 for hard bits sent with doubt 1).
 
 #### Receive options
 
@@ -74,7 +76,7 @@ The decoder reads its options from `uio[7:4]` on every clock while the receive p
 
 #### Mode 1: byte batch (`ui_in[7]` = 1)
 
-Hard decisions only; the receive options apply as in Mode 0.
+Hard decisions only, fed to the decoder with a doubt of 1; the receive options apply as in Mode 0.
 
 **Input.**
 - Each input byte on `uio[7:0]` carries 4 symbols {C1, C2}. The first in time is in bits [1:0], then [3:2], [5:4] and [7:6]. In a punctured bit time the one symbol goes in the upper bit of its pair.
@@ -155,7 +157,7 @@ All interfaces are plain valid/ready handshakes on the TT pins. A microcontrolle
 **Decoder, Mode 0.**
 1. Set `ui_in[7:6]` = 00 and the receive options on `uio[7:4]` (0 for rate 1/2, C2 not inverted), and pulse `rst_n` low. Keep the options until `uo_out[2]` rises.
 2. Encode some bits with the convolutional encoder described above, and append 6 zero tail bits.
-3. For each symbol: wait for `uo_out[2]`, put the symbol on `ui_in[2:1]` and its doubts on `uio[3:0]` (0 for hard decisions), and raise `ui_in[0]` for one clock.
+3. For each symbol: wait for `uo_out[2]`, put the symbol on `ui_in[2:1]` and its doubts on `uio[3:0]` (0101 for hard decisions), and raise `ui_in[0]` for one clock.
 4. Send 29 zero symbols to flush.
 5. Record `uo_out[1]` on every clock where `uo_out[0]` is high, until 59 clocks after the last symbol was taken. The bits match the input.
 6. Flip a few coded bits, at most a couple in any 30-symbol window: they are corrected. Mark a flipped bit with doubt 3 (an erasure), and about twice as many can be corrected.

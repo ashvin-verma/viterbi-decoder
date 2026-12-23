@@ -28,16 +28,29 @@
 // each code bit in which the two paths differ, and for a linear code the
 // worst state needs SPREAD of them: the largest over all states of the least
 // weight of a path from state 0 (8 at K=7, 5 at K=5, 10 at K=9). What is stored
-// is the metric less the minimum one symbol before, and that minimum grows by
-// at most MAG a symbol, so 0 <= stored <= (SPREAD + 1) * MAG for ever.
+// is the metric less the minimum one symbol before; for these codes it still
+// is at most SPREAD * MAG once the reset vector has died out (2*M symbols), and
+// with INIT = 2^(W-1) nothing wraps before that either.
+//
+// PMW > 0 makes the metrics PMW bits wide, saturating at 2^PMW - 1:
+//   K=7, hard decisions, PMW = 3: every output bit is the same as without
+//     saturation, for any input: a state whose metric is above 7 * MAG cannot
+//     win any more. (A traceback forced to state 0 when state 0 cannot win any
+//     more is the one exception.) INIT must not be above 4 * MAG for this.
+//   K=7, soft, PMW = 4 (saturates at 15): the same holds if no doubt is ever 0
+//     (magnitudes of at most 2), and on punctured input (at most 15 is reached).
+//     Otherwise it is not exact, but no output bit can differ before the sent
+//     code word itself has cost 15 (five full-strength bit errors) in one error
+//     event. So hard decisions are better given with a doubt of 1 than of 0.
 module viterbi_core_ip #(
     parameter int K      = 7,
     parameter int Q      = 4,            // survivor rows = Q * (K-1)
     parameter int G0_OCT = 'o117,        // bit i taps the input i symbols ago
     parameter int G1_OCT = 'o155,
     parameter int DOUBTW = 2,            // bits of doubt per code bit, 0 = hard only
-    parameter int SPREAD = (K == 9) ? 10 : (K == 7) ? 8 : (K == 5) ? 5 : 2*(K-1),
+    parameter int SPREAD = (K == 9) ? 10 : (K == 7) ? 8 : (K == 5) ? 5 : 2*(K-1) + 1,
     parameter int DW     = (DOUBTW > 0) ? DOUBTW : 1,
+    parameter int PMW    = 0,            // metric bits; 0 = wide enough for the whole range
     // 1: the metric memory can be lent out as 2^(K-2) bytes while the decoder
     // is in reset (lend_* ports; the CCSDS transmitter's parity, rs_par_mem).
     parameter bit LEND   = 1'b0
@@ -69,7 +82,7 @@ module viterbi_core_ip #(
   localparam int S    = 1 << M;
   localparam int AW   = M - 1;
   localparam int MAG  = (1 << DW) - 1;
-  localparam int W    = $clog2((SPREAD + 1) * MAG + 1);
+  localparam int W    = (PMW > 0) ? PMW : $clog2(SPREAD * MAG + 1);
   localparam int PW   = $clog2(M);
   localparam int QW   = (Q > 1) ? $clog2(Q) : 1;
   localparam logic [K-1:0] G0 = K'(G0_OCT);
@@ -80,6 +93,10 @@ module viterbi_core_ip #(
       initial $fatal(1, "viterbi_core_ip: generators must tap the first and last bit");
     if (Q*M > S/2 + 1)
       initial $fatal(1, "viterbi_core_ip: traceback longer than a symbol period");
+    if ((1 << W) < 2*MAG + 2)
+      initial $fatal(1, "viterbi_core_ip: PMW too small");
+    if (LEND && W < 4)
+      initial $fatal(1, "viterbi_core_ip: a loan needs metric words of 4 bits");
   endgenerate
 
   // ---- control: one flop per phase, none set = idle (an upset runs out) ----
@@ -187,14 +204,14 @@ module viterbi_core_ip #(
   wire [M-1:0]  pm_flip = lent ? {1'b1, {(M-1){1'b0}}} : flip;
   wire [W-1:0]  pm_wr0  = lent ? W'(lend_wr[3:0]) : pm0_q;
   wire [W-1:0]  pm_wr1  = lent ? W'(lend_wr[7:4]) : pm1_q;
-  assign lend_rd = {rd1[3:0], rd0[3:0]};
+  assign lend_rd = {4'(rd1), 4'(rd0)};
 
   pm_mem #(.M(M), .W(W)) u_pm (
     .clk(clk), .cnt(pm_cnt), .run(pm_run), .flip(pm_flip),
     .rd0(rd0), .rd1(rd1), .wr0(pm_wr0), .wr1(pm_wr1), .dec0(dec0_q & ~lent), .dec1(dec1_q & ~lent),
     .wr_cnt(wr_cnt), .dec_row(dec_row)
   );
-  acs_bfly #(.W(W), .BW(DW+1), .DW(DW)) u_acs (
+  acs_bfly #(.W(W), .BW(DW+1), .DW(DW), .SAT(PMW > 0)) u_acs (
     .pm0(in0), .pm1(in1), .bm_e(bm_e), .bm_n(bm_n), .delta(delta),
     .nx0(nx0), .nx1(nx1), .dec0(dn0), .dec1(dn1)
   );
