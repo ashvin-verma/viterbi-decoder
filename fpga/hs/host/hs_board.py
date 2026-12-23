@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Driver and command line for the full build (rtl/top_hs.v): BER tester lanes
+and the CCSDS receive chain.
+
+  hs_board.py [bus] info
+  hs_board.py [bus] ber  --rate 1/2 --ebn0 3,4,5 [--seconds 10] [--errors 1000] [--qmode 15|8|hard]
+  hs_board.py [bus] fer  --rate 1/2 --ebn0 2.0,2.2 [--depth 5] [--seconds 10]
+  hs_board.py [bus] decode --rate 1/2 [--ebn0 4] [--depth 1] [--frames 20]
+
+bus:  --local              on the board, as root, through /dev/mem (default)
+      --agent http://<board>:<port> --owner <name>
+                           from the PC through pynq_agent/agent.py, which must
+                           have this bitstream loaded (LOAD.md)
+
+ber     every lane measures the same point with its own noise; prints decoded
+        bit error rate, channel error rate against theory and, at rate 1/2, the
+        union bound.
+fer     the receive chain on its on-chip signal: frames of the concatenated
+        code (Reed-Solomon 255,223, interleaving depth 1..8) with noise.
+decode  the receive chain on symbols sent from here through the host FIFOs:
+        random frames, noise from this program, frames read back and compared.
+
+The register sequences run against the RTL in sim/test_hs_top.py. They have not
+been run on hardware.
+"""
+import argparse
+import math
+import os
+import random
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import hs_ccsds as hc  # noqa: E402
+
+BASE, SIZE = 0x43C00000, 0x40000
+SYS, BER, RX = 0x00000, 0x01000, 0x10000
+MAGIC = 0x48535631
+F_ACLK = 50e6
+RATES = {"1/2": 0, "2/3": 1, "3/4": 2, "5/6": 3, "7/8": 4}
+QMODE = {"15": 0, "8": 1, "hard": 2}
+GAIN = {0: 32768, 1: 22528, 2: 32768}          # amplitude 4.0, 2.75, 4.0 quantiser steps
+
+
+class LocalBus:
+    """/dev/mem on the board; same operations as fbdev.AgentBus."""
+
+    def __init__(self):
+        import mmap
+        import struct
+        fd = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
+        self.mem = memoryview(mmap.mmap(fd, SIZE, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE, offset=BASE)).cast("I")
+        os.close(fd)
+        assert struct.calcsize("I") == 4
+
+    def run(self, ops):
+        m, res = self.mem, []
+        for op in ops:
+            k = op[0]
+            if k == "w":
+                m[op[1] // 4] = op[2] & 0xFFFFFFFF
+            elif k == "wn":
+                for i, v in enumerate(op[2]):
+                    m[op[1] // 4 + i] = v & 0xFFFFFFFF
+            elif k == "r":
+                res.append([m[op[1] // 4 + i] for i in range(op[2])])
+            elif k == "wait":
+                end = time.monotonic() + op[4] / 1000
+                while True:
+                    v = m[op[1] // 4]
+                    if (v & op[2]) == op[3] or time.monotonic() > end:
+                        res.append([v, int((v & op[2]) == op[3])])
+                        break
+            elif k == "sleep":
+                time.sleep(op[1] / 1000)
+        return res
+
+
+def agent_bus(url, owner):
+    """Through the board's agent; the caller holds a lease under this name."""
+    sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "zynq_zc7020", "validate")))
+    import fbdev
+    return fbdev.AgentBus(url, token=os.environ.get("AGENT_TOKEN", ""), owner=owner)
+
+
+def seed_reg(seed):
+    """Small numbers -> SEED registers that give different runs (bits 31 and 0 are ignored)."""
+    return ((random.getrandbits(30) if seed is None else seed) << 1) & 0x7FFFFFFE
+
+
+def qf(x):
+    return 0.5 * math.erfc(x / math.sqrt(2))
+
+
+def union_bound(e_db):
+    """Rate 1/2 (171,133), unquantised soft decision."""
+    c = [36, 211, 1404, 11633, 77433, 502690, 3322763, 21292910, 134365911, 843425871]
+    e = 10 ** (e_db / 10)
+    return sum(ck * qf(math.sqrt((10 + 2 * i) * e)) for i, ck in enumerate(c))
+
+
+class Board:
+    def __init__(self, bus):
+        self.bus = bus
+        r = bus.run([["r", SYS, 8]])[0]
+        if r[0] != MAGIC:
+            raise RuntimeError(f"no hs build at 0x{BASE:x}: reads 0x{r[0]:08x}")
+        self.lanes = (r[1] >> 8) & 255
+        self.khz_b, self.khz_r = r[2], r[4]
+        self.build = r[6]
+
+    def info(self):
+        r = self.bus.run([["r", SYS, 8]])[0]
+        f = [r[i] * 32 / 2 ** 20 * F_ACLK / 1e6 for i in (3, 5)]
+        return {"build": f"{r[6]:08x}", "lanes": self.lanes, "mmcm_locked": r[1] & 1, "clocks_on": r[1] >> 1 & 1,
+                "ber_mhz": self.khz_b / 1e3, "ber_mhz_measured": f[0],
+                "rx_mhz": self.khz_r / 1e3, "rx_mhz_measured": f[1], "lock_losses": r[7] >> 16}
+
+    def clocks(self, ber=True, rx=True):
+        """Stop or start the two fast clocks (a stopped one saves its power)."""
+        self.bus.run([["w", SYS + 0x1C, (0 if ber else 2) | (0 if rx else 4)]])
+
+    # ------------------------------------------------------------ BER tester
+    def ber_start(self, rate, qmode, gain, scale, seed=1, limit=0):
+        """limit: clk cycles to run (0: until ber_stop)."""
+        self.bus.run([["w", BER + 0x00, 2], ["w", BER + 0x08, rate | qmode << 4], ["w", BER + 0x0C, gain],
+                      ["w", BER + 0x10, scale], ["w", BER + 0x14, seed & 0xFFFFFFFF],
+                      ["w", BER + 0x18, limit & 0xFFFFFFFF], ["w", BER + 0x1C, limit >> 32],
+                      ["w", BER + 0x00, 1]])
+
+    def ber_stop(self):
+        self.bus.run([["w", BER, 2]])
+
+    def ber_running(self):
+        return self.bus.run([["r", BER + 4, 1]])[0][0] & 1
+
+    def ber_read(self):
+        """Snapshot of all lanes: (cycles, [(errors, bits, channel errors)])."""
+        res = self.bus.run([["w", BER, 4], ["wait", BER + 4, 2, 2, 100], ["r", BER + 0x20, 2],
+                            *[["r", BER + 0x100 + 0x20 * i, 6] for i in range(self.lanes)]])
+        if not res[0][1]:
+            raise RuntimeError("no snapshot: is the clock of the BER lanes on?")
+        two = lambda v, i: v[i] | v[i + 1] << 32
+        return two(res[1], 0), [(two(v, 0), two(v, 2), two(v, 4)) for v in res[2:]]
+
+    def ber_point(self, rate, ebn0, qmode=0, seconds=10.0, max_errors=0, seed=None):
+        num, den = hc.RATE[rate]
+        gain = GAIN[qmode]
+        scale = round(gain / math.sqrt(2 * num / den * 10 ** (ebn0 / 10)))
+        self.ber_start(rate, qmode, gain, scale, seed_reg(seed))
+        end = time.monotonic() + seconds
+        while True:
+            time.sleep(max(0.0, min(0.5, end - time.monotonic())))
+            cyc, v = self.ber_read()
+            if time.monotonic() >= end or (max_errors and sum(e for e, _, _ in v) >= max_errors):
+                break
+        self.ber_stop()
+        errs, bits, raw = (sum(x[i] for x in v) for i in range(3))
+        return {"ebn0": ebn0, "bits": bits, "errs": errs, "ber": errs / max(bits, 1),
+                "raw": raw / max(2 * cyc * self.lanes, 1), "raw_theory": qf(gain / scale),
+                "union_bound": union_bound(ebn0) if rate == 0 else None, "per_lane": v}
+
+    # ------------------------------------------------------------ receive chain
+    def rx_setup(self, rate, depth=1, loop=False, rs=True, frame_bytes=None, derand=True, auto=True, tol=2,
+                 qmode=0, gain=GAIN[0], scale=0, seed=1, thresh=None, oneshot=False):
+        mode = (rate | (8 if rate == 0 else 0) | auto << 4 | derand << 5 | rs << 6 | 1 << 7 | tol << 8
+                | qmode << 12 | loop << 15 | depth << 16 | oneshot << 20)
+        self.bus.run([["w", RX, 2], ["w", RX + 0x08, mode], ["w", RX + 0x0C, frame_bytes or 255 * depth],
+                      ["w", RX + 0x10, hc.THRESH[rate] if thresh is None else thresh],
+                      ["w", RX + 0x14, gain], ["w", RX + 0x18, scale], ["w", RX + 0x1C, seed & 0xFFFFFFFF]])
+
+    def rx_expect(self, frame):
+        frame = bytes(frame) + b"\0" * (-len(frame) % 4)
+        self.bus.run([["wn", RX + 0x1000, [int.from_bytes(frame[i:i + 4], "little") for i in range(0, len(frame), 4)]]])
+
+    def rx_loop(self, sym):
+        w = hc.pack_loop(sym)
+        if len(sym) % 32 or len(w) > 4096:
+            raise ValueError("loop length")
+        self.bus.run([["wn", RX + 0x8000, w], ["w", RX + 0x20, len(w) - 1]])
+
+    def rx_start(self):
+        """Resets the chain and lets it run (the FIFOs are empty then). Returns once it runs."""
+        r = self.bus.run([["w", RX, 1], ["wait", RX + 4, 1, 1, 100]])
+        if not r[0][1]:
+            raise RuntimeError("receive chain does not start")
+
+    def rx_stop(self):
+        self.bus.run([["w", RX, 2]])
+
+    def rx_clear(self):
+        self.bus.run([["w", RX, 8]])
+
+    def rx_slip(self, stream):
+        self.bus.run([["w", RX, 0x10 << stream]])
+
+    def rx_status(self):
+        s = self.bus.run([["r", RX + 4, 1]])[0][0]
+        return {"running": s & 1, "lock": [s >> 2 & 1, s >> 3 & 1], "inv": [s >> 4 & 1, s >> 5 & 1],
+                "ovf": [s >> 6 & 1, s >> 7 & 1], "host_ovf": [s >> 8 & 1, s >> 9 & 1]}
+
+    NAMES = ("frames", "bad", "flagged", "undetected", "bytes_wrong", "codewords", "cw_failed", "corrected",
+             "slips", "windows", "mis", "lock_losses", "ring", "fifo")
+
+    def rx_counters(self):
+        res = self.bus.run([["w", RX, 4], ["wait", RX + 4, 2, 2, 100], ["r", RX + 0x40, 4],
+                            ["r", RX + 0x100, 14], ["r", RX + 0x140, 14]])
+        g = res[1]
+        return ({"raw": g[0] | g[1] << 32, "symbols": g[2] | g[3] << 32},
+                [dict(zip(self.NAMES, v)) for v in res[2:4]])
+
+    def rx_push(self, stream, words, room_ms=1000):
+        """Words into a stream's FIFO, waiting for room as needed (single writer)."""
+        at, k = RX + 0x2000 + 0x1000 * stream, 0
+        end = time.monotonic() + room_ms / 1000
+        while k < len(words):
+            room = 1024 - self.bus.run([["r", RX + 0x134 + 0x40 * stream, 1]])[0][0]
+            if room > 0:
+                n = min(room, len(words) - k)
+                self.bus.run([["wn", at, words[k:k + n]]])
+                k += n
+                end = time.monotonic() + room_ms / 1000
+            elif time.monotonic() > end:
+                raise RuntimeError("host FIFO does not drain: is the chain running?")
+
+    def rx_ring(self, stream, start, count):
+        """count ring words from number start on, with flags: [(word, flags)]."""
+        base, out = RX + 0x4000 + 0x2000 * stream, []
+        while count > 0:
+            n = min(count, 1024 - start % 1024)
+            d, f = self.bus.run([["r", base + 4 * (start % 1024), n], ["r", base + 0x1000 + 4 * (start % 1024), n]])
+            out += list(zip(d, f))
+            start, count = start + n, count - n
+        return out
+
+    @staticmethod
+    def frames_of(ring, nbytes):
+        """Ring words -> [(frame bytes, flagged)]; cut-off frames are left out."""
+        out, cur = [], None
+        for w, f in ring:
+            if f & 1:
+                cur = bytearray()
+            if cur is None:
+                continue
+            cur += w.to_bytes(4, "little")
+            if f & 2:
+                if (len(cur) + 3) // 4 * 4 == (nbytes + 3) // 4 * 4:
+                    out.append((bytes(cur[:nbytes]), bool(f & 4)))
+                cur = None
+        return out
+
+    def fer_point(self, rate, ebn0, depth=1, seconds=10.0, seed=None, settle=0.05):
+        """Concatenated code on the on-chip signal. ebn0 counts everything the
+        code adds (inner rate, Reed-Solomon parity; not the marker)."""
+        num, den = hc.RATE[rate]
+        gain = GAIN[0]
+        scale = round(gain / math.sqrt(2 * num / den * 223 / 255 * 10 ** (ebn0 / 10)))
+        data = hc.rand_bytes(random.Random(4711), 223 * depth)
+        sym, _ = hc.closed_loop(data, rate, depth)
+        self.rx_setup(rate, depth, loop=True, gain=gain, scale=scale,
+                      seed=seed_reg(seed))
+        self.rx_loop(sym)
+        self.rx_expect(data)
+        self.rx_start()
+        time.sleep(settle)
+        self.rx_clear()
+        time.sleep(seconds)
+        g, st = self.rx_counters()
+        self.rx_stop()
+        return {"ebn0": ebn0, "raw": g["raw"] / max(g["symbols"], 1), "raw_theory": qf(gain / scale), "streams": st}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--local", action="store_true")
+    ap.add_argument("--agent")
+    ap.add_argument("--owner", default="hs")
+    ap.add_argument("cmd", choices=("info", "ber", "fer", "decode"))
+    ap.add_argument("--rate", default="1/2", choices=RATES)
+    ap.add_argument("--ebn0", default="4")
+    ap.add_argument("--seconds", type=float, default=10.0)
+    ap.add_argument("--errors", type=int, default=0)
+    ap.add_argument("--qmode", default="15", choices=QMODE)
+    ap.add_argument("--depth", type=int, default=1)
+    ap.add_argument("--frames", type=int, default=20)
+    a = ap.parse_args()
+    b = Board(agent_bus(a.agent, a.owner) if a.agent else LocalBus())
+    rate, points = RATES[a.rate], [float(x) for x in a.ebn0.split(",")]
+    if a.cmd == "info":
+        for k, v in b.info().items():
+            print(f"{k:18s} {v}")
+    elif a.cmd == "ber":
+        print("Eb/N0     bits      errors   BER        channel    theory     union bound")
+        for e in points:
+            p = b.ber_point(rate, e, QMODE[a.qmode], a.seconds, a.errors)
+            ub = f"{p['union_bound']:.3e}" if p["union_bound"] is not None else "-"
+            print(f"{e:5.2f}  {p['bits']:.3e} {p['errs']:9d}  {p['ber']:.3e}  {p['raw']:.4e} {p['raw_theory']:.4e}  {ub}", flush=True)
+    elif a.cmd == "fer":
+        for e in points:
+            p = b.fer_point(rate, e, a.depth, a.seconds)
+            print(f"{e:5.2f} dB  channel {p['raw']:.4e} (theory {p['raw_theory']:.4e})")
+            for s, c in enumerate(p["streams"]):
+                print(f"   stream {s}: {c['frames']} frames, {c['bad']} wrong, {c['flagged']} flagged, {c['undetected']} wrong "
+                      f"and not flagged; {c['codewords']} codewords, {c['cw_failed']} failed, {c['corrected']} symbols "
+                      f"corrected; {c['lock_losses']} lock losses, {c['slips']} slips", flush=True)
+    else:
+        num, den = hc.RATE[rate]
+        esn0 = points[0] + 10 * math.log10(num / den * 223 / 255)
+        rng = random.Random(a.frames)
+        frames = [hc.rand_bytes(rng, 223 * a.depth) for _ in range(a.frames)]
+        tail = hc.cr.bits_msb(hc.cr.ASM) + [rng.randrange(2) for _ in range(800)]
+        bits = [x for f in frames for x in hc.frame_bits(f, a.depth)] + tail
+        soft = hc.quantise(hc.encode(bits, rate), esn0, rng)
+        b.rx_setup(rate, a.depth)
+        b.rx_start()
+        got, seen, words = [], 0, hc.pack_soft(soft)
+        t0 = time.monotonic()
+        for k in range(0, len(words), 512):          # 512 words in, then what has come out
+            b.rx_push(0, words[k:k + 512])
+            n = b.rx_counters()[1][0]["ring"]
+            got += b.rx_ring(0, seen, n - seen)
+            seen = n
+        time.sleep(0.05)
+        n = b.rx_counters()[1][0]["ring"]
+        got += b.rx_ring(0, seen, n - seen)
+        dt = time.monotonic() - t0
+        b.rx_stop()
+        out = [f for f, _ in Board.frames_of(got, 223 * a.depth)]
+        ok = sum(f in frames for f in out)
+        print(f"{len(frames)} frames sent, {len(out)} received, {ok} of them right; {len(soft) / dt / 1e6:.2f} Msymbol/s; {b.rx_status()}")
+
+
+if __name__ == "__main__":
+    main()
