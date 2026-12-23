@@ -3,14 +3,14 @@
 The add-compare-select, its tie rules and the choice of the best state are those of test/ip/model.py
 (logical state domain, unbounded metrics); the traceback is written out again here for ROWS and NDEC.
 For NDEC = 1 and ROWS = Q*(K-1) the output must equal test/ip/model.py's: checked with `same`.
-usage: model_surv.py <out prefix> <K> <ROWS> <NDEC> <hard|soft> <n symbols> <seed> <mode> [same]
+usage: model_surv.py <out prefix> <K> <ROWS> <NDEC> <hard|soft> <n symbols> <seed> <mode> [same] [tie0]
 """
 import sys, os, numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ip'))
 import model as ipm
 ipm.CODES.setdefault(6, (0o65, 0o57))      # 53, 75: for a K with (2^(K-2)) mod 3 = 1
 
-def decode(rx, doubt, K, ROWS, NDEC, MAG, init):
+def decode(rx, doubt, K, ROWS, NDEC, MAG, init, tie0=False):
     M = K - 1; S = 1 << M
     s = np.arange(S); b = s & 1; p0 = s >> 1; p1 = p0 | (S >> 1)
     G = ipm.CODES[K]
@@ -24,7 +24,10 @@ def decode(rx, doubt, K, ROWS, NDEC, MAG, init):
         mag = MAG - doubt[t]
         c0 = ((e0 != rx[t]) * mag).sum(1); c1 = ((e0 == rx[t]) * mag).sum(1)
         m0 = pm[p0] + c0; m1 = pm[p1] + c1
-        d = np.where(b == 0, m1 < m0, m1 <= m0).astype(np.int8)
+        if tie0:   # acs_bfly TIE0: the predecessor in bank 0 (even parity) wins a tie
+            d = np.where(par6[p0] == 0, m1 < m0, m1 <= m0).astype(np.int8)
+        else:      # the predecessor whose oldest bit equals the new bit wins
+            d = np.where(b == 0, m1 < m0, m1 <= m0).astype(np.int8)
         pm = np.where(d, m1, m0); hist.append(d)
         r = t % M
         a = ((s >> ((r + 1) % M)) | (s << (M - (r + 1) % M))) & (S - 1)
@@ -51,10 +54,11 @@ if __name__ == '__main__':
         ebn0 = 10 ** (float(mode) / 10); sig = np.sqrt(1 / (2 * 0.5 * ebn0))
         y = (1 - 2 * tx) + sig * rng.standard_normal(tx.shape); rx = (y < 0).astype(int)
         doubt = (3 - np.minimum(np.rint(np.abs(y) / 0.33), 3)).astype(int) if kind == 'soft' else np.zeros_like(tx)
-    out, peak = decode(rx, doubt, K, ROWS, NDEC, MAG, init)
+    tie0 = 'tie0' in sys.argv[9:]
+    out, peak = decode(rx, doubt, K, ROWS, NDEC, MAG, init, tie0)
     assert peak < (1 << W), peak
     same = ''
-    if len(sys.argv) > 9 and NDEC == 1 and ROWS % (K - 1) == 0:
+    if 'same' in sys.argv[9:] and not tie0 and NDEC == 1 and ROWS % (K - 1) == 0:
         ref, _ = ipm.decode(rx, doubt, K, ROWS // (K - 1), MAG, init)
         assert (ref == out).all(), 'differs from test/ip/model.py'
         same = ', same as test/ip/model.py'

@@ -32,6 +32,8 @@
 // PACK = 0. A row is the S decisions in address order (dec_row, from pm_mem).
 //
 // PACK = 1. A row is 10 x 5 + 4 + 4 = 58 bits at K = 7 instead of 64.
+// PACK = 2. The same with 2 bits in place of the last 4: 56 bits. Needs the
+// compare-select with the tie rule of acs_bfly TIE0 = 1 (see below).
 // The two compare-selects of a butterfly see the same two metrics and the
 // same two branch costs:
 //     dec0 = (pm1 - pm0 < lim),   dec1 = (pm0 - pm1 < lim),   lim = bm_e - bm_n
@@ -47,6 +49,12 @@
 // each label which split its butterflies made. Nothing about the tie rule of
 // the compares is assumed beyond the three lines above: the split kind of a
 // label is taken from a split that happened, not computed.
+//
+// A label and its complement have opposite lim. If the compares are
+//     dec0 = (pm1 - pm0 < lim),   dec1 = (pm0 - pm1 <= lim)
+// (the bank 0 word wins every tie; acs_bfly TIE0 = 1), there is no split at
+// lim = 0 either, so the splits of a label and of its complement are always
+// of opposite kinds and one bit for the two is enough: PACK = 2.
 //
 // The packed row is collected in latch words of its own (5 bits every third
 // butterfly, on a write pulse and a group select that obey vit_tech.v's
@@ -64,7 +72,7 @@ module surv_unit #(
     parameter int M      = 6,
     parameter int ROWS   = 24,
     parameter int NDEC   = 1,
-    parameter bit PACK   = 1'b0,
+    parameter int PACK   = 0,           // 0: plain rows, 1: packed, 2: packed, 2 split bits
     parameter int G0_OCT = 'o117,       // only for PACK: labels at the read
     parameter int G1_OCT = 'o155,
     parameter int S      = 1 << M,
@@ -97,7 +105,8 @@ module surv_unit #(
   localparam int NG  = NB / 3;                   // groups of three
   localparam int REM = NB % 3;                   // butterflies left over (1 or 2)
   localparam int GW  = (NG > 1) ? $clog2(NG + 1) : 1;
-  localparam int W   = PACK ? (5*NG + 2*REM + 4) : S;
+  localparam int SB  = (PACK == 2) ? 2 : 4;      // split bits in a packed row
+  localparam int W   = (PACK != 0) ? (5*NG + 2*REM + SB) : S;
   localparam int LEN = ROWS - NDEC + 1;          // rows read by a burst
   localparam int T0  = ROWS + M - NDEC;          // symbol of the first burst
   localparam int KW  = (NDEC > 1) ? $clog2(NDEC) : 1;
@@ -150,14 +159,17 @@ module surv_unit #(
   // ---- the row to write ----
   wire [W-1:0] row_w;
   generate
-    if (PACK) begin : g_pack
+    if (PACK != 0) begin : g_pack
       // Butterfly as a trit {split, value}: 00, 01, 10.
       wire       split = ~(dec0 ^ dec1);
       wire [1:0] trit  = {split, ~split & dec0};
 
       reg        run_q, en_q;
       reg  [1:0] lab_q, c3, tq1, tq2;
-      reg  [3:0] st;
+      reg  [SB-1:0] st;
+      // which split bit a label uses, and whether it is kept inverted
+      wire       st_i = (PACK == 2) ? (lab_q[1] ^ lab_q[0]) : 1'b0;
+      wire       st_x = (PACK == 2) ? lab_q[1] : 1'b0;
       reg  [GW-1:0] gcnt;
       // write pulse of a group: in the write cycle of its third butterfly
       wire       en = run & (c3 == 2'd2);
@@ -179,7 +191,11 @@ module surv_unit #(
         if (run_q) begin
           tq1 <= trit;
           tq2 <= tq1;
-          if (split) st[lab_q] <= dec0;          // 1: each took the other word
+          // 1: each took the other word
+          if (split) begin
+            if (PACK == 2) st[st_i]  <= dec0 ^ st_x;
+            else           st[lab_q] <= dec0;
+          end
         end
       end
 
@@ -238,7 +254,7 @@ module surv_unit #(
 
   wire tb_bit;
   generate
-    if (PACK) begin : g_unpack
+    if (PACK != 0) begin : g_unpack
       localparam logic [M:0] G0 = (M+1)'(G0_OCT);
       localparam logic [M:0] G1 = (M+1)'(G1_OCT);
       // label of the butterfly of address tb_a in a row of rotation tb_p (the
@@ -296,8 +312,9 @@ module surv_unit #(
         assign tr = row_r[5*NG +: 2];
       end
       wire [1:0] t   = (n >= AW'(3*NG)) ? tr : tg;
-      wire [3:0] stq = row_r[W-1 -: 4];
-      assign tb_bit = t[1] ? stq[lab_r] : (t[0] ^ bank);
+      wire [SB-1:0] stq = row_r[W-1 -: SB];
+      wire       kind = (PACK == 2) ? (stq[lab_r[1] ^ lab_r[0]] ^ lab_r[1]) : stq[lab_r];
+      assign tb_bit = t[1] ? kind : (t[0] ^ bank);
     end else begin : g_bit
       assign tb_bit = row_r[tb_a];
     end

@@ -8,8 +8,9 @@ F="tb_surv.v $S/vit_tech.v $S/pm_mem.v $S/acs_bfly.v $S/surv_array.v $S/surv_uni
 fail=0; cnt=0
 one() { # K ROWS NDEC PACK kind mode N gaps define
   local dw=2; [ $5 = hard ] && dw=0
-  local tag=k$1r$2n$3$5_$6_$7
-  [ -f $W/$tag.n ] || python3 model_surv.py $W/$tag $1 $2 $3 $5 $7 7 $6 same > $W/$tag.txt || { echo "model failed: $tag"; fail=1; return; }
+  local tie=; [ $4 = 2 ] && tie=tie0        # PACK = 2 builds the other tie rule
+  local tag=k$1r$2n$3$5_$6_$7$tie
+  [ -f $W/$tag.n ] || python3 model_surv.py $W/$tag $1 $2 $3 $5 $7 7 $6 same $tie > $W/$tag.txt || { echo "model failed: $tag"; fail=1; return; }
   iverilog -g2012 ${9:+-D$9} -s tb_surv -Ptb_surv.K=$1 -Ptb_surv.ROWS=$2 -Ptb_surv.NDEC=$3 -Ptb_surv.PACK=$4 -Ptb_surv.DOUBTW=$dw \
      -Ptb_surv.N=$7 -Ptb_surv.NE=$(cat $W/$tag.n) -Ptb_surv.GAPS=$8 -o $W/$tag.vvp $F || { fail=1; return; }
   local r; r=$(vvp -n $W/$tag.vvp +pre=$W/$tag | grep -E "PASS|FAIL|bit ")
@@ -21,10 +22,12 @@ if [ "$1" = smoke ]; then   # one of each kind, a few minutes
   one 7 24 1 1 soft 4 3000 0 ""; one 7 26 1 1 soft 2 3000 1 VITERBI_LATCH; one 7 44 2 1 soft 2 3000 0 VITERBI_LATCH
   one 7 68 2 0 soft 3 3000 0 ""; one 7 9 3 0 soft 3 2000 1 VITERBI_LATCH; one 6 15 1 1 soft random 2000 0 ""
   one 7 31 1 1 hard random 3000 1 VITERBI_LATCH; one 7 90 3 1 soft random 3000 0 ""
+  one 7 26 1 2 soft 2 3000 1 VITERBI_LATCH; one 7 24 1 2 hard random 3000 0 ""; one 7 44 2 2 soft random 3000 0 ""
+  one 7 26 1 2 soft clean 3000 0 ""; one 6 15 1 2 soft 3 2000 0 VITERBI_LATCH
   echo "$cnt runs"; [ $fail = 0 ] && echo "ALL PASS" || echo "SOME FAILED"; exit $fail
 fi
 for d in "" VITERBI_LATCH; do
-  for pk in 0 1; do
+  for pk in 0 1 2; do
     for m in clean 4 1 random; do for k in hard soft; do one 7 24 1 $pk $k $m 3000 0 $d; done; done
     one 7 26 1 $pk soft 2 3000 1 $d          # rows not a multiple of K-1
     one 7 33 1 $pk soft 3 3000 0 $d          # the most one symbol period allows

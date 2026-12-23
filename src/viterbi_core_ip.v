@@ -38,7 +38,7 @@ module viterbi_core_ip #(
     parameter int Q      = 4,            // survivor rows = Q * (K-1), unless ROWS is given
     parameter int ROWS   = Q * (K-1),    // decision depth = ROWS + K-1 - 2*(NDEC-1)
     parameter int NDEC   = 1,            // bits decoded per traceback
-    parameter bit PACK   = 1'b0,         // packed survivor rows
+    parameter int PACK   = 0,            // packed survivor rows: 1 = 58, 2 = 56 bits at K = 7
     parameter int G0_OCT = 'o117,        // bit i taps the input i symbols ago
     parameter int G1_OCT = 'o155,
     parameter int DOUBTW = 2,            // bits of doubt per code bit, 0 = hard only
@@ -167,12 +167,13 @@ module viterbi_core_ip #(
   wire [W-1:0]    in0 = first ? ((cnt == '0) ? '0 : INIT) : rd0;
   wire [W-1:0]    in1 = first ? INIT : rd1;
 
-  pm_mem #(.M(M), .W(W), .DEC(!PACK)) u_pm (
+  pm_mem #(.M(M), .W(W), .DEC(PACK == 0)) u_pm (
     .clk(clk), .cnt(cnt), .run(sweep), .flip(flip),
     .rd0(rd0), .rd1(rd1), .wr0(pm0_q), .wr1(pm1_q), .dec0(dec0_q), .dec1(dec1_q),
     .wr_cnt(wr_cnt), .dec_row(dec_row)
   );
-  acs_bfly #(.W(W), .BW(DW+1), .DW(DW)) u_acs (
+  // PACK = 2 needs the tie rule that leaves no split at equal branch costs
+  acs_bfly #(.W(W), .BW(DW+1), .DW(DW), .TIE0(PACK == 2)) u_acs (
     .pm0(in0), .pm1(in1), .bm_e(bm_e), .bm_n(bm_n), .delta(delta),
     .nx0(nx0), .nx1(nx1), .dec0(dn0), .dec1(dn1)
   );
