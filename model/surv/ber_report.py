@@ -29,8 +29,18 @@ def load(r):
                     c = f[6].split(":")
                     steps[c[0]] = c[1] if len(c) > 1 else ""
                     pts.setdefault((c[0], int(f[8])), []).append((float(f[4]), float(f[14]), float(f[16]), float(f[12])))
-    for k in pts:
-        pts[k].sort()
+    # runs that share a point (other noise) are pooled: bits and errors add up
+    for k, v in pts.items():
+        by = {}
+        for e, b, s, n in v:
+            by.setdefault(e, []).append((n / b if b else 0.0, n, s))
+        out = []
+        for e, l in sorted(by.items()):
+            if len(l) > 1:
+                l = [x for x in l if x[0]] or l[:1]          # a run without errors says too little to weigh
+            bits = sum(x[0] for x in l); n = sum(x[1] for x in l)
+            out.append((e, n / bits if bits else 0.0, math.sqrt(sum((x[1] * x[2]) ** 2 for x in l)) / n if n else 0.0, n))
+        pts[k] = out
     return pts, steps
 
 
