@@ -60,13 +60,21 @@ module tt_um_ashvin_viterbi2 #(
   wire [3:0] core_doubt;
   wire [1:0] sym_cost;
 
-  viterbi_core_ip #(.K(K), .Q(Q), .G0_OCT(G0_OCT), .G1_OCT(G1_OCT), .DOUBTW(2)) u_core (
+  // The transmitter's Reed-Solomon parity lives in the core's metric memory
+  // (K = 7: 32 butterflies, a byte each), which is idle while it transmits.
+  localparam TX_MEM = (K == 7);
+  wire [4:0] par_cnt;
+  wire       par_run;
+  wire [7:0] par_rd, par_wr;
+
+  viterbi_core_ip #(.K(K), .Q(Q), .G0_OCT(G0_OCT), .G1_OCT(G1_OCT), .DOUBTW(2), .LEND(TX_MEM)) u_core (
     .clk(clk), .rst(rx_hold),
     .rx_sym_valid(core_valid), .rx_sym_ready(core_ready),
     .rx_sym(core_sym), .rx_doubt(core_doubt),
     .force_state0(ui_in[3] & ~tx),
     .dec_bit_valid(dec_valid), .dec_bit(dec_bit),
-    .sym_cost(sym_cost), .sym_done(sym_done)
+    .sym_cost(sym_cost), .sym_done(sym_done),
+    .lend(tx), .lend_cnt(par_cnt[K-3:0]), .lend_run(par_run), .lend_wr(par_wr), .lend_rd(par_rd)
   );
 
   // Metric growth of the symbol before, held for a symbol time.
@@ -101,19 +109,35 @@ module tt_um_ashvin_viterbi2 #(
     .sym_in(raw_sym), .doubt_in(raw_doubt), .sym_out(core_sym), .doubt_out(core_doubt)
   );
 
-  // ---- CCSDS transmitter (as on the first chip; parity register inside) ----
-  wire       tx_in_ready, tx_out_valid, tx_out_first, tx_out_single;
-  wire [1:0] tx_out_sym;
-  wire       par_shift, par_fresh;
+  // ---- CCSDS transmitter (as on the first chip) ----
+  wire        tx_in_ready, tx_out_valid, tx_out_first, tx_out_single;
+  wire [1:0]  tx_out_sym;
+  wire        par_shift, par_fresh, par_upd, par_consume, par_busy;
   wire [31:0] par_tap;
-  ccsds_tx #(.EXT_PAR(0)) u_tx (
+  wire [7:0]  par_z, par_top;
+  ccsds_tx #(.EXT_PAR(TX_MEM ? 2 : 0)) u_tx (
     .clk(clk), .rst(rst_i | ~tx),
     .rand_en(ui_in[2]), .conv_bypass(ui_in[5]), .rs_en(ui_in[3]), .punc_cfg(uio_in[2:0]),
     .in_valid(ui_in[0]), .in_first(ui_in[1]), .in_byte(uio_in), .in_ready(tx_in_ready),
     .out_valid(tx_out_valid), .out_sym(tx_out_sym), .out_first(tx_out_first),
     .out_single(tx_out_single), .out_ready(ui_in[4]),
-    .par_shift(par_shift), .par_fresh(par_fresh), .par_tap(par_tap), .par_top(8'h00)
+    .par_shift(par_shift), .par_fresh(par_fresh), .par_tap(par_tap), .par_top(par_top),
+    .par_upd(par_upd), .par_consume(par_consume), .par_z(par_z), .par_busy(par_busy)
   );
+  generate
+    if (TX_MEM) begin : g_txmem
+      rs_par_mem u_par (
+        .clk(clk), .rst(rst_i | ~tx),
+        .upd(par_upd), .consume(par_consume), .fresh(par_fresh), .z(par_z),
+        .top(par_top), .busy(par_busy),
+        .m_cnt(par_cnt), .m_run(par_run), .m_rd(par_rd), .m_wr(par_wr)
+      );
+    end else begin : g_notxmem
+      assign par_top = 8'h00; assign par_busy = 1'b0;
+      assign par_cnt = 5'd0;  assign par_run  = 1'b0; assign par_wr = 8'h00;
+      wire _unused_par = &{par_upd, par_consume, par_z, par_rd, 1'b0};
+    end
+  endgenerate
 
   // ---- pins ----
   wire rdy_o     = core_ready   & ~rx_hold;
@@ -131,7 +155,7 @@ module tt_um_ashvin_viterbi2 #(
   assign uio_out = (mode & ~tx) ? pck_out_byte : 8'h00;
   assign uio_oe  = read_en ? 8'hFF : 8'h00;
 
-  wire _unused = &{ena, par_shift, par_fresh, par_tap, 1'b0};
+  wire _unused = &{ena, par_shift, par_tap, 1'b0};
 endmodule
 
 `default_nettype wire

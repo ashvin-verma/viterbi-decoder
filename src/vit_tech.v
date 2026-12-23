@@ -6,37 +6,48 @@
 //   vit_word   a W-bit word written by (pulse & sel)
 //
 // Latch builds (VITERBI_GF180, VITERBI_SKY130, VITERBI_LATCH = generic model):
-// the pulse is the high phase of clk, from an integrated clock gate, so it has
-// no glitches. A word is transparent while its enable gate is high. The rule
-// for every user, which makes the writes safe without timing analysis on the
-// latch enables:
+// the pulse is the first half of that cycle, and a word is transparent while
+// its enable gate is high. The pulse is made of two flop outputs, a on the
+// rising and b on the falling edge of clk: a & ~b. The two never change
+// together, so the pulse has no glitches, and the clock itself drives nothing
+// but flops (a pulse cut out of clk by a clock gate would put the clock tree
+// into the latch loops; OpenROAD's clock-tree synthesis does not come back
+// from there). en must not be high in two cycles running.
+//
+// The rule for every user, which makes the writes safe without timing
+// analysis on the latch enables:
 //   * sel comes from flops that do not change on the edge the pulse starts at
-//     nor before the next edge after it: settled a cycle before the pulse and
+//     nor before the next rising edge: settled a cycle before the pulse and
 //     held for half a cycle after it.
 //   * d comes from flops that may change on the edge the pulse starts at (the
-//     latch follows) and hold until the next edge, half a cycle after it.
+//     latch follows) and hold until the next rising edge, half a cycle after
+//     the pulse.
 //
 // Default (FPGA, plain simulation): flops with a clock enable. The pulse is the
 // registered enable and the word is written at the end of that cycle. Nothing
 // may read a word in the cycle it is written, so both builds behave the same.
+
+`ifdef VITERBI_GF180
+  `define VIT_HALF_PULSE
+`elsif VITERBI_SKY130
+  `define VIT_HALF_PULSE
+`elsif VITERBI_LATCH
+  `define VIT_HALF_PULSE
+`endif
 
 module vit_pulse (
     input  wire clk,
     input  wire en,
     output wire pulse
 );
-`ifdef VITERBI_GF180
-  gf180mcu_fd_sc_mcu7t5v0__icgtp_1 u_icg (.CLK(clk), .E(en), .TE(1'b0), .Q(pulse));
-`elsif VITERBI_SKY130
-  sky130_fd_sc_hd__dlclkp_1 u_icg (.CLK(clk), .GATE(en), .GCLK(pulse));
-`elsif VITERBI_LATCH
-  logic en_l;
-  always_latch if (!clk) en_l = en;
-  assign pulse = clk & en_l;
+  reg a;
+  always_ff @(posedge clk) a <= en;
+`ifdef VIT_HALF_PULSE
+  reg b;
+  always_ff @(negedge clk) b <= a;
+  assign pulse = a & ~b;
 `else
-  reg en_q;
-  always_ff @(posedge clk) en_q <= en;
-  assign pulse = en_q;
+  assign pulse = a;
 `endif
 endmodule
 

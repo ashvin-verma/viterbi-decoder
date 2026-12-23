@@ -16,7 +16,7 @@ one() { # define models K Q kind mode N gaps
 }
 GF="../gf180_gate_model.v ../gf180_icg_model.v"; SK="sky130_cell_model.v"
 one VITERBI_GF180  "$GF" 7 4 soft 2 2000 1
-one VITERBI_GF180  "$GF" 7 4 hard random 2000 0
+one VITERBI_LATCH  "" 7 4 hard random 2000 0
 one VITERBI_GF180  "$GF" 7 5 soft random 2000 0
 one VITERBI_SKY130 "$SK" 7 4 soft 2 2000 1
 one VITERBI_SKY130 "$SK" 7 4 hard random 2000 0
