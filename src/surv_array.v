@@ -16,13 +16,25 @@
 //            after its write cycle (not in the write cycle itself).
 //
 // Latch builds (VITERBI_GF180, VITERBI_SKY130, VITERBI_LATCH): one vit_word
-// per row, all on one write pulse (the high phase of clk, from a clock gate).
+// per row, all on one write pulse (vit_pulse: the first half of the write cycle).
 // The rule of vit_tech.v then reads: the write digits come from flops that do
 // not change on the edge that starts the write cycle nor on the falling edge
 // inside it; they may change on the edge that ends it. d may change on the
 // edge that starts the write cycle and must hold until the edge that ends it.
-// The row decode is a product of the two one-hot digits, so a row costs one
-// 2-input gate for the write select and one for the read select.
+// The row decode is a product of the two one-hot digits.
+//
+// No net is loaded by a whole row. A row is cut into pieces of at most SEG_W
+// bits for the write, each with its own enable gate (the gate of its
+// vit_word), and into pieces of at most SEG_R bits for the read, each with
+// its own read-select gate (vit_and2, a gate synthesis keeps). With one gate
+// per row the enable and the read select have W loads each, and the layout
+// flow repaired every one of them with 4 to 8 buffers (measured on GF180 at 24
+// rows of 64: 297 buffers, about 10k um2, on 48 nets). The placer keeps the
+// columns together, not the rows, so a piece's net also runs from column to
+// column: 8 enable pins of the GF180 latch (0.08 pF) and 14 read gates
+// (0.07 pF) leave room for that wire under the flow's 0.16 pF a net; 14
+// enable pins did not (every piece got a buffer). The nets that still reach
+// every row are the write pulse, the digits and d.
 //
 // Read: each bit is gated by its row's select and the rows are ORed, i.e. one
 // AND term per stored bit, the same count as a state-first read (measured:
@@ -36,6 +48,8 @@ module surv_array #(
     parameter int ROWS = 24,
     parameter int W    = 64,
     parameter int NL   = 8,                              // radix of the low digit
+    parameter int SEG_W = 8,                             // most bits on one enable gate
+    parameter int SEG_R = 14,                            // most bits on one read-select gate
     parameter int LW   = (NL > 1) ? $clog2(NL) : 1,
     parameter int NH   = (ROWS + NL - 1) / NL,
     parameter int HW   = (NH > 1) ? $clog2(NH) : 1
@@ -66,15 +80,30 @@ module surv_array #(
   wire pulse;
   vit_pulse u_p (.clk(clk), .en(wr_en), .pulse(pulse));
 
+  // pieces of a row: the first W % N are one bit longer
+  localparam int NW = (W + SEG_W - 1) / SEG_W;
+  localparam int NR = (W + SEG_R - 1) / SEG_R;
+
   wire [ROWS*W-1:0] gated;
-  genvar r;
+  genvar r, s;
   generate
     for (r = 0; r < ROWS; r = r + 1) begin : g_row
+      wire         w_sel = w_hi[r / NL] & w_lo[r % NL];
       wire [W-1:0] bits;
-      vit_word #(.W(W)) u_w (
-        .clk(clk), .pulse(pulse), .sel(w_hi[r / NL] & w_lo[r % NL]), .d(d), .q(bits)
-      );
-      assign gated[r*W +: W] = bits & {W{r_hi[r / NL] & r_lo[r % NL]}};
+      for (s = 0; s < NW; s = s + 1) begin : g_ws
+        localparam int LO = s * (W / NW) + ((s < W % NW) ? s : (W % NW));
+        localparam int SW = W / NW + ((s < W % NW) ? 1 : 0);
+        vit_word #(.W(SW)) u_w (
+          .clk(clk), .pulse(pulse), .sel(w_sel), .d(d[LO +: SW]), .q(bits[LO +: SW])
+        );
+      end
+      for (s = 0; s < NR; s = s + 1) begin : g_rs
+        localparam int LO = s * (W / NR) + ((s < W % NR) ? s : (W % NR));
+        localparam int SW = W / NR + ((s < W % NR) ? 1 : 0);
+        wire r_sel;
+        vit_and2 u_rs (.a(r_hi[r / NL]), .b(r_lo[r % NL]), .z(r_sel));
+        assign gated[r*W + LO +: SW] = bits[LO +: SW] & {SW{r_sel}};
+      end
     end
   endgenerate
 

@@ -9,6 +9,9 @@ endmodule
 module sky130_fd_sc_hd__and2_1 (input wire A, input wire B, output wire X);
   assign X = A & B;
 endmodule
+module sky130_fd_sc_hd__and2_2 (input wire A, input wire B, output wire X);
+  assign X = A & B;
+endmodule
 module sky130_fd_sc_hd__dlxtp_1 (input wire D, input wire GATE, output reg Q);
   always @(D or GATE) if (GATE) Q = D;
 endmodule

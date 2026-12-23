@@ -1,9 +1,10 @@
 `default_nettype none
 
 // Storage primitives of the in-place decoder core, one place for everything
-// that depends on the technology. Two cells:
+// that depends on the technology. Three cells:
 //   vit_pulse  one write pulse in the cycle after `en` was high
 //   vit_word   a W-bit word written by (pulse & sel)
+//   vit_and2   an AND gate that synthesis keeps: a local copy of a select
 //
 // Latch builds (VITERBI_GF180, VITERBI_SKY130, VITERBI_LATCH = generic model):
 // the pulse is the first half of that cycle, and a word is transparent while
@@ -48,6 +49,25 @@ module vit_pulse (
   assign pulse = a & ~b;
 `else
   assign pulse = a;
+`endif
+endmodule
+
+// A 2-input AND that stays one gate with its own output net. Synthesis would
+// merge equal selects into one net with all their loads, and the layout flow
+// would then buffer that net; a gate next to each group of loads is smaller.
+// (Sky130: and2_1 may drive 0.158 pF, and with 14 loads and the wire between
+// them the flow gave every one a buffer; and2_2 is 1.25 um2 more.)
+module vit_and2 (
+    input  wire a,
+    input  wire b,
+    output wire z
+);
+`ifdef VITERBI_GF180
+  gf180mcu_fd_sc_mcu7t5v0__and2_1 u_g (.A1(a), .A2(b), .Z(z));
+`elsif VITERBI_SKY130
+  sky130_fd_sc_hd__and2_2 u_g (.A(a), .B(b), .X(z));
+`else
+  assign z = a & b;
 `endif
 endmodule
 
