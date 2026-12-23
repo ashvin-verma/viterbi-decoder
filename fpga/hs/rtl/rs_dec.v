@@ -16,7 +16,7 @@
 // Valid bytes after the 255th and before the next in_first are ignored.
 //
 // Out comes every complete codeword as one unbroken burst of 255 bytes,
-// out_first with the first and out_last with the last, a fixed 496 clocks
+// out_first with the first and out_last with the last, a fixed 497 clocks
 // after its last byte went in. Symbols in error are corrected. out_fail = 1:
 // more than 16 symbols were wrong and it was noticed (the decoder found no
 // codeword within 16 symbols); the bytes then come out as they went in.
@@ -44,19 +44,30 @@
 //     tail, and after 7 clocks an iteration is done and every cell is back in
 //     its place. One pass to load, 32 passes to iterate: 231 clocks.
 //
-//  3. Chien search over the 255 positions in the order transmitted: at
-//     position k, y = beta^(k+1),
+//  3. Chien search over the 255 positions: for the byte transmitted as number
+//     k, y = beta^(k+1),
 //         root   iff  sum_j lam[j] y^j = 0
 //         value  =    sum_j omh[j] y^(j+144)  /  sum_(j odd) lam[j] y^j
 //     (33 constant multipliers, one table for the inverse, one multiplier).
-//     The error values go to a second RAM. The roots are counted: the result
-//     stands only if their number is L and L <= 16.
+//     The search starts at y = 1, which is the last byte (k = 254), so that
+//     the cells load the coefficients as they are and the 255 evaluations fit
+//     between two loads; k = 0, 1, ... follow. The error values go to a second
+//     RAM by position. The roots are counted: the result stands only if their
+//     number is L and L <= 16.
 //
 //  4. Output: received byte + error value (unless the codeword failed).
 //
-// Timing: no path holds more than one general GF(2^8) multiplier; the widest
-// is a processing element (two multipliers added). Memories are inferred
-// (hsv_sdpram of hsv_prim.v); there are no vendor primitives.
+// Timing: an input meets at most one LUT before a register (dual, a setting
+// that must not change while codewords are inside, goes into the basis
+// conversions). No path holds more than a processing element (two general
+// GF(2^8) multipliers side by side and the sum of their outputs, three to
+// four LUT levels); everything else is one multiplier or an XOR network of
+// two levels. Memories are inferred (hsv_sdpram of hsv_prim.v); there are no
+// vendor primitives. No read whose data is used falls on an address in the
+// clock that writes it (sim/tb_rs_dec.v checks that).
+//
+// rst (synchronous, one clock is enough) drops every codeword inside, also
+// one that is on its way out, and inputs are not taken while it is high.
 // =============================================================================
 `default_nettype none
 
@@ -140,29 +151,31 @@ module rs_dec #(
     integer q, qs, qr;
 
     // ================================================================ 1. input, syndromes
-    reg       v1 = 1'b0, f1 = 1'b0;
-    reg [7:0] b1 = 8'd0, c1 = 8'd0;       // byte as received / in the conventional basis
-    reg       active = 1'b0;
+    reg       v1 = 1'b0, f1 = 1'b0, v2 = 1'b0, f2 = 1'b0;
+    reg [7:0] b1 = 8'd0, b2 = 8'd0;       // byte as received
+    reg [7:0] c2 = 8'd0;                  // byte in the conventional basis
+    reg       sclr = 1'b1;                // clear the syndrome cells: a first byte is one stage away
+    reg       active = 1'b0, c254 = 1'b0; // c254: cnt == 254
     reg [7:0] cnt = 8'd0;
     reg [1:0] slot = 2'd0, s_kes = 2'd0;
     reg       syn_done = 1'b0;
 
-    wire       acc  = v1 & (f1 | active);
-    wire [7:0] idx  = f1 ? 8'd0 : cnt;
-    wire       last = acc & ~f1 & (cnt == 8'd254);
-    wire       sclr = rst | (in_valid & in_first);   // first byte arrives at the cells next clock
+    wire       acc  = v2 & (f2 | active);
+    wire [7:0] idx  = f2 ? 8'd0 : cnt;
+    wire       last = v2 & ~f2 & active & c254;
 
     always @(posedge clk) begin
-        v1 <= in_valid & ~rst;
-        f1 <= in_first;
-        b1 <= in_byte;
-        c1 <= dual ? to_conv(in_byte) : in_byte;
+        v1 <= in_valid & ~rst; f1 <= in_first; b1 <= in_byte;      // nothing is taken during reset
+        sclr <= rst | (in_valid & in_first);
+        v2 <= v1 & ~rst; f2 <= f1; b2 <= b1;
+        c2 <= dual ? to_conv(b1) : b1;
         syn_done <= last & ~rst;
         if (last) s_kes <= slot;
         if (rst) begin
-            active <= 1'b0; cnt <= 8'd0; slot <= 2'd0;
+            active <= 1'b0; cnt <= 8'd0; c254 <= 1'b0; slot <= 2'd0;
         end else if (acc) begin
             cnt    <= idx + 8'd1;
+            c254   <= ~f2 & (cnt == 8'd253);
             active <= ~last;
             if (last) slot <= slot + 2'd1;
         end
@@ -175,7 +188,7 @@ module rs_dec #(
     always @(posedge clk) begin
         w_we <= acc & ~rst;
         w_a  <= {slot, idx};
-        w_d  <= b1;
+        w_d  <= b2;
     end
 
     // syndrome cells; hsyn takes the finished syndromes while the cells clear
@@ -185,7 +198,7 @@ module rs_dec #(
     generate
         for (g = 0; g < 32; g = g + 1) begin : g_syn
             localparam [7:0] CS = gf_exp((11 * (112 + g)) % 255);
-            wire [7:0] nx = gf_mul(syn[g], CS) ^ c1;
+            wire [7:0] nx = gf_mul(syn[g], CS) ^ c2;
             initial syn[g] = 8'd0;
             always @(posedge clk) begin
                 if (sclr)     syn[g] <= 8'd0;
@@ -200,6 +213,8 @@ module rs_dec #(
     (* srl_style = "srl_reg" *) reg [7:0] tt [0:48];
     (* keep = "true" *) reg [7:0] gam_r [0:6];      // gamma, one copy per element
     (* keep = "true" *) reg [7:0] d0_r  [0:6];      // d[0] of this iteration
+    reg [7:0] gam6z = 8'd0;                         // gamma of element 6, 0 in the last clock of a
+                                                    // pass: its d[i+1] is then d[49] = 0
     reg [7:0] ldg_r [0:6];                          // load values (0 outside the load pass)
     reg       kes_run = 1'b0, ld_pass = 1'b0, z6 = 1'b0, sel_r = 1'b0;
     reg [5:0] pass = 6'd0;                          // 0: load, 1..32: iterations
@@ -230,6 +245,10 @@ module rs_dec #(
         end
         cap <= rst ? 6'd0 : {cap[4:0], bnd & (pass == 6'd31)};
 
+        if (syn_done)                   gam6z <= 8'd0;
+        else if (bnd)                   gam6z <= ld_pass ? 8'd1 : (sel_r ? d0_r[6] : gam_r[6]);
+        else if (kes_run && ph == 3'd5) gam6z <= 8'd0;
+
         kn_r <= sel_r ? ~k_r : k_r + 7'sd1;         // k after this iteration
         if (kes_run && ph == 3'd0) d0n <= pe_f[7:0];
         nz_n <= |d0n;
@@ -241,8 +260,9 @@ module rs_dec #(
 
     generate
         for (g = 0; g < 7; g = g + 1) begin : g_pe
+            wire [7:0] gam = (g == 6) ? gam6z : gam_r[g];
             wire [7:0] din = (g == 6 && z6) ? 8'd0 : dd[g + 1];     // d[49] = 0
-            assign pe_f[8*g +: 8] = gf_mul(gam_r[g], din) ^ gf_mul(d0_r[g], tt[g]) ^ ldg_r[g];
+            assign pe_f[8*g +: 8] = gf_mul(gam, dd[g + 1]) ^ gf_mul(d0_r[g], tt[g]) ^ ldg_r[g];
             assign tn_f[8*g +: 8] = ld_pass ? ldg_r[g] : (sel_r ? din : tt[g]);
 
             reg [7:0] ldv;
@@ -293,17 +313,19 @@ module rs_dec #(
     // ================================================================ 3. Chien search, error values
     wire       ch_load = cap[5];
     reg        ch_v = 1'b0;
-    reg [7:0]  ch_k = 8'd0;
+    reg [7:0]  ch_k = 8'd0;                         // evaluation number: y = beta^ch_k
+    reg [7:0]  ch_w = 8'd0;                         // its byte position: 254, 0, 1, ... 253
     reg [1:0]  s_ch = 2'd0;
     reg        lc_fail = 1'b0;
     reg [4:0]  lc_l = 5'd0;
     always @(posedge clk) begin
         if (rst) ch_v <= 1'b0;
         else if (ch_load) begin
-            ch_v <= 1'b1; ch_k <= 8'd0;
+            ch_v <= 1'b1; ch_k <= 8'd0; ch_w <= 8'd254;
         end else if (ch_v) begin
             if (ch_k == 8'd254) ch_v <= 1'b0;
             ch_k <= ch_k + 8'd1;
+            ch_w <= (ch_k == 8'd0) ? 8'd0 : ch_w + 8'd1;
         end
         if (ch_load) begin
             s_ch    <= s_kes;
@@ -312,18 +334,18 @@ module rs_dec #(
         end
     end
 
-    reg [8*17-1:0] lam_c = {(8*17){1'b0}};          // lam[j] * y^j
+    reg [8*17-1:0] lam_c = {(8*17){1'b0}};          // lam[j] * y^j,  y = beta^ch_k
     reg [8*16-1:0] om_c  = {(8*16){1'b0}};          // omh[j] * y^(j+144)
     generate
         for (g = 0; g < 17; g = g + 1) begin : g_lam
             localparam [7:0] CL = gf_exp((11 * g) % 255);
             always @(posedge clk) if (ch_load | ch_v)
-                lam_c[8*g +: 8] <= gf_mul(ch_load ? hl[16 + g] : lam_c[8*g +: 8], CL);
+                lam_c[8*g +: 8] <= ch_load ? hl[16 + g] : gf_mul(lam_c[8*g +: 8], CL);
         end
         for (g = 0; g < 16; g = g + 1) begin : g_om
             localparam [7:0] CW = gf_exp((11 * (g + 144)) % 255);
             always @(posedge clk) if (ch_load | ch_v)
-                om_c[8*g +: 8] <= gf_mul(ch_load ? hl[g] : om_c[8*g +: 8], CW);
+                om_c[8*g +: 8] <= ch_load ? hl[g] : gf_mul(om_c[8*g +: 8], CW);
         end
     endgenerate
 
@@ -343,8 +365,9 @@ module rs_dec #(
     // pipeline: sums | root, inverse | table output register | multiply | write
     reg        a_v = 1'b0, b_v = 1'b0, c_v = 1'b0, d_v = 1'b0;
     reg [7:0]  a_k = 8'd0, b_k = 8'd0, c_k = 8'd0, d_k = 8'd0;
+    reg [7:0]  a_w = 8'd0, b_w = 8'd0, c_w = 8'd0, d_w = 8'd0;
     reg [1:0]  a_s = 2'd0, b_s = 2'd0, c_s = 2'd0, d_s = 2'd0;
-    reg [7:0]  a_lam = 8'd0, a_lo = 8'd0, a_w = 8'd0, b_w = 8'd0, c_w = 8'd0;
+    reg [7:0]  a_lam = 8'd0, a_lo = 8'd0, a_om = 8'd0, b_om = 8'd0, c_om = 8'd0;
     reg        b_root = 1'b0, c_root = 1'b0, d_root = 1'b0;
     reg [7:0]  inv_q = 8'd0, inv_q2 = 8'd0, ev = 8'd0;
     reg        e_we = 1'b0;
@@ -358,20 +381,20 @@ module rs_dec #(
     wire       fail_n = lf_d | (nroot != l_d);
 
     always @(posedge clk) begin
-        a_v <= ch_v & ~rst; a_k <= ch_k; a_s <= s_ch;
-        a_lam <= lam_sum; a_lo <= lo_sum; a_w <= w_sum;
+        a_v <= ch_v & ~rst; a_k <= ch_k; a_w <= ch_w; a_s <= s_ch;
+        a_lam <= lam_sum; a_lo <= lo_sum; a_om <= w_sum;
 
-        b_v <= a_v & ~rst; b_k <= a_k; b_s <= a_s;
-        b_root <= (a_lam == 8'd0); inv_q <= inv_rom[a_lo]; b_w <= a_w;
+        b_v <= a_v & ~rst; b_k <= a_k; b_w <= a_w; b_s <= a_s;
+        b_root <= (a_lam == 8'd0); inv_q <= inv_rom[a_lo]; b_om <= a_om;
 
-        c_v <= b_v & ~rst; c_k <= b_k; c_s <= b_s;
-        c_root <= b_root; inv_q2 <= inv_q; c_w <= b_w;
+        c_v <= b_v & ~rst; c_k <= b_k; c_w <= b_w; c_s <= b_s;
+        c_root <= b_root; inv_q2 <= inv_q; c_om <= b_om;
 
-        d_v <= c_v & ~rst; d_k <= c_k; d_s <= c_s;
-        d_root <= c_root; ev <= gf_mul(c_w, inv_q2);
+        d_v <= c_v & ~rst; d_k <= c_k; d_w <= c_w; d_s <= c_s;
+        d_root <= c_root; ev <= gf_mul(c_om, inv_q2);
 
         e_we <= d_v & ~rst;
-        e_wa <= {d_s[0], d_k};
+        e_wa <= {d_s[0], d_w};
         e_wd <= d_root ? (dual ? to_dual(ev) : ev) : 8'd0;
         if (d_v) begin
             if (d_k == 8'd0) begin

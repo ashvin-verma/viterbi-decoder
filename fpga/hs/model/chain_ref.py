@@ -37,9 +37,7 @@ def fsync_model(bits, frame_bytes, tol, miss_max=3):
         m_n, m_i = pc <= tol, pc >= 32 - tol
         if st == "S":
             if m_n or m_i:
-                inv, st = int(m_i and not m_n) if not m_n else 0, "C"
-                inv = 1 if (m_i and not m_n) else (1 if m_i and m_n else 0)   # RTL: inv <= m_i
-                inv = int(m_i)
+                inv, st = int(m_i), "C"
                 in_asm, bcnt, rem, first, mcnt = False, 0, frame_bytes - 1, True, 0
         elif not in_asm:
             byt = ((byt << 1) | (b ^ inv)) & 0xFF

@@ -19,11 +19,12 @@ Commands:
   rs_ref.py selftest [n]
   rs_ref.py gen <outprefix> <dual 0|1> <mode> <codewords> <seed>
        mode: b2b (no gaps), gaps (random gaps), trunc (gaps, cut-off codewords
-       and stray bytes). Writes <outprefix>_stim.hex (one line per clock:
+       and stray bytes), rst (as b2b/gaps, with resets in the middle of the
+       stream). Writes <outprefix>_stim.hex (one line per clock: bit 11 = rst,
        bit 10 = last byte of a codeword that completes, bit 9 = in_valid,
        bit 8 = in_first, bits 7:0 = in_byte) and <outprefix>_exp.hex (per
-       codeword that completes: 255 lines of expected out_byte, then one line
-       {fail, nerr[4:0]}).
+       codeword that comes out, whole or cut by a reset: 255 lines of expected
+       out_byte, then one line {fail, nerr[4:0]}).
 """
 import json
 import os
@@ -197,9 +198,28 @@ def corrupt(cw, nerr, rng, force=()):
     return out
 
 
+def long_lfsr_word(rng):
+    """A word for which Berlekamp-Massey ends with L = 17 (k < 0): a codeword
+    with 15 errors, plus a multiple of prod_{j=0..30} (x - root_j), which
+    changes the last syndrome only. Far from every codeword."""
+    gp = [1]
+    for j in range(T2 - 1):
+        nxt = [0] * (len(gp) + 1)
+        for i, c in enumerate(gp):
+            nxt[i + 1] ^= c
+            nxt[i] ^= gmul(c, ROOTS[j])
+        gp = nxt
+    w = corrupt(encode([rng.randrange(256) for _ in range(K)]), 15, rng)
+    c = rng.randrange(1, 256)
+    for d, coef in enumerate(gp):
+        w[254 - d] ^= gmul(c, coef)
+    return w
+
+
 def make_cases(n, rng):
     """List of (received conventional bytes, note). Mix of every error count."""
     cases = [(cw, "gr-satellites clean") for cw in gr_vectors()]
+    cases += [(long_lfsr_word(rng), "99 errors (L = 17)") for _ in range(3)]
     i = 0
     while len(cases) < n:
         cw = encode([rng.randrange(256) for _ in range(K)])
@@ -245,23 +265,74 @@ def selftest(n=400):
         else:
             nfail += a[2]
             nmis += (not a[2])
+    for _ in range(5):
+        w = long_lfsr_word(rng)
+        assert ribm(syndromes(w))[2] < 0 and rs_decode(w) == ribm_decode(w) == (w, 0, True)
     print("selftest: %d words, textbook and RiBM arithmetic agree; beyond 16 errors: %d flagged, %d decoded to another codeword"
           % (n, nfail, nmis))
 
 
+LAT = 497          # clocks from the last byte in to the first byte out
+
+
 def gen(prefix, dual, mode, ncw, seed):
     rng = random.Random(seed)
-    stim, exp = [], []
+    stim, blocks = [], []          # blocks: [index of last byte in stim, 256 expected entries]
     conv_out = (lambda v: TO_DUAL[v]) if dual else (lambda v: v)
-    stats = {"clean": 0, "corrected": 0, "fail": 0, "miscorrected": 0, "truncated": 0, "stray": 0}
+    stats = {"clean": 0, "corrected": 0, "fail": 0, "miscorrected": 0, "truncated": 0, "stray": 0,
+             "resets": 0, "lost to reset": 0, "cut by reset": 0}
 
     def idle(n):
         for _ in range(n):
             stim.append(rng.randrange(0x200) & 0x1FF)          # valid = 0, first/byte random
 
+    def reset():
+        """A reset now. Codewords still inside the decoder are lost; one whose
+        burst has begun is cut. Keeps a few clocks away from the two edges so
+        that the expectation does not hang on one clock."""
+        while True:
+            nr, edge = len(stim), False
+            for nl, _ in blocks:
+                first = nl + LAT + 1                           # testbench clock of its first byte
+                if abs(first - nr) <= 4 or abs(first + 254 - nr) <= 4:
+                    edge = True
+            if not edge:
+                break
+            idle(3)
+        keep = []
+        for nl, blk in blocks:
+            first = nl + LAT + 1
+            if first > nr:
+                stim[nl] &= ~0x400                             # never comes out
+                stats["lost to reset"] += 1
+                continue
+            if first + 254 > nr:
+                stats["cut by reset"] += 1
+            keep.append([nl, blk])
+        blocks[:] = keep
+        for _ in range(rng.randrange(1, 4)):
+            stim.append(0x800 | (rng.randrange(0x400)))        # inputs do anything during reset
+        stats["resets"] += 1
+
+    for _ in range(8):
+        stim.append(0x800)
     idle(8)
     for ci, (rx, note) in enumerate(make_cases(ncw, rng)):
         wire = [conv_out(v) for v in rx]
+        gaps = mode in ("gaps", "trunc") or (mode == "rst" and (ci // 16) % 2 == 1)
+        if mode == "rst" and ci % 9 == 4:
+            # reset in the middle of this codeword: it is lost with those in flight
+            cut = rng.randrange(1, N)
+            for i, b in enumerate(wire[:cut]):
+                stim.append(0x200 | (0x100 if i == 0 else 0) | b)
+            reset()
+            for b in wire[cut:]:
+                stim.append(0x200 | b)                         # the rest: stray bytes, ignored
+            stats["lost to reset"] += 1
+            continue
+        if mode == "rst" and ci % 9 == 8:
+            idle(rng.randrange(0, 900))                        # reset between codewords, any phase
+            reset()
         if mode == "trunc" and ci % 4 == 2:
             cut = rng.choice([1, 2, 100, 253, 254])            # cut-off codeword first
             junk = [rng.randrange(256) for _ in range(cut)]
@@ -271,8 +342,9 @@ def gen(prefix, dual, mode, ncw, seed):
                     idle(rng.randrange(1, 4))
             stats["truncated"] += 1
         for i, b in enumerate(wire):
+            nl = len(stim)                                     # ends as the index of the last byte
             stim.append((0x400 if i == N - 1 else 0) | 0x200 | (0x100 if i == 0 else 0) | b)
-            if mode != "b2b" and i != N - 1:
+            if gaps and i != N - 1:
                 if rng.random() < 0.25:
                     idle(rng.randrange(1, 5))
                 elif rng.random() < 0.002:
@@ -281,7 +353,7 @@ def gen(prefix, dual, mode, ncw, seed):
             for _ in range(rng.randrange(1, 6)):               # stray bytes, no in_first
                 stim.append(0x200 | rng.randrange(256))
             stats["stray"] += 1
-        if mode != "b2b" and rng.random() < 0.5:
+        if gaps and rng.random() < 0.5:
             idle(rng.randrange(1, 40))
         out, nerr, fail = rs_decode(rx)
         ne_true = int(note.split()[0]) if note[0].isdigit() else 0
@@ -293,16 +365,16 @@ def gen(prefix, dual, mode, ncw, seed):
             stats["corrected"] += 1
         else:
             stats["clean"] += 1
-        exp += [conv_out(v) for v in out]
-        exp.append((0x20 if fail else 0) | nerr)
+        blocks.append([nl, [conv_out(v) for v in out] + [(0x20 if fail else 0) | nerr]])
     idle(1400)
+    exp = [e for _, blk in blocks for e in blk]
     with open(prefix + "_stim.hex", "w") as fh:
         fh.write("\n".join("%03x" % s for s in stim) + "\n")
     with open(prefix + "_exp.hex", "w") as fh:
         fh.write("\n".join("%02x" % e for e in exp) + "\n")
-    print("%s dual=%d: %d codewords (%s), %d clocks" % (mode, dual, ncw,
-          ", ".join("%s %d" % kv for kv in stats.items()), len(stim)))
-    return len(stim), ncw
+    print("%s dual=%d: %d codewords sent (%s); expect %d out, %d clocks" % (mode, dual, ncw,
+          ", ".join("%s %d" % kv for kv in stats.items() if kv[1]), len(blocks), len(stim)))
+    return len(stim), len(blocks)
 
 
 if __name__ == "__main__":
