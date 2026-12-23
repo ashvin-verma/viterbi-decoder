@@ -11,6 +11,7 @@ if [ "$FREE" -lt 5 ]; then echo "only $FREE GB free, not starting Vivado"; exit 
 if tasklist 2>/dev/null | grep -qi '^vivado.exe'; then echo "a Vivado is already running"; exit 4; fi
 FILES=""; for f in "$@"; do FILES="$FILES $HS/$f"; done
 mkdir -p "$OUT"
+export OOC_GENERICS="$GEN"
 D:/Xilinx/Vivado/2024.2/bin/vivado.bat -mode batch -nojournal -log "$OUT/vivado.log" -source "$HS/scripts/ooc.tcl" \
-   -tclargs "$OUT" "$TOP" "$PER" "$GEN" $FILES > "$OUT/stdout.log" 2>&1 || { echo "VIVADO FAILED"; grep -E "^ERROR" "$OUT/vivado.log" | head -20; exit 1; }
+   -tclargs "$OUT" "$TOP" "$PER" $FILES > "$OUT/stdout.log" 2>&1 || { echo "VIVADO FAILED"; grep -E "^ERROR" "$OUT/vivado.log" | head -20; exit 1; }
 cat "$OUT/summary.txt"

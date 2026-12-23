@@ -198,6 +198,82 @@ struct Chan {
     }
 };
 
+
+// ---------------------------------------------------------------- hardware test channel
+// Bit-exact model of fpga/hs/rtl/hsv_ber_lane.v: the uniform generators, the
+// table-driven Box-Muller, the DSP channel and the quantiser.
+struct Taus88 {
+    uint32_t s1, s2, s3;
+    void init(uint32_t seed, uint32_t salt) {
+        s1 = (seed ^ salt ^ 0x243F6A88u) | 0x80000000u;
+        s2 = (seed ^ salt ^ 0x85A308D3u) | 0x80000000u;
+        s3 = (seed ^ salt ^ 0x13198A2Eu) | 0x80000000u;
+    }
+    uint32_t next() {
+        uint32_t o = s1 ^ s2 ^ s3;
+        s1 = ((s1 & 0xFFFFFFFEu) << 12) ^ (((s1 << 13) ^ s1) >> 19);
+        s2 = ((s2 & 0xFFFFFFF8u) << 4) ^ (((s2 << 2) ^ s2) >> 25);
+        s3 = ((s3 & 0xFFFFFFF0u) << 17) ^ (((s3 << 3) ^ s3) >> 11);
+        return o;
+    }
+};
+struct Lfsr113 {
+    uint32_t z1, z2, z3, z4;
+    void init(uint32_t seed, uint32_t salt) {
+        z1 = (seed ^ salt ^ 0x03707344u) | 0x80000000u;
+        z2 = (seed ^ salt ^ 0xA4093822u) | 0x80000000u;
+        z3 = (seed ^ salt ^ 0x299F31D0u) | 0x80000000u;
+        z4 = (seed ^ salt ^ 0x082EFA98u) | 0x80000000u;
+    }
+    uint32_t next() {
+        uint32_t o = z1 ^ z2 ^ z3 ^ z4;
+        z1 = ((z1 & 0xFFFFFFFEu) << 18) ^ (((z1 << 6) ^ z1) >> 13);
+        z2 = ((z2 & 0xFFFFFFF8u) << 2) ^ (((z2 << 2) ^ z2) >> 27);
+        z3 = ((z3 & 0xFFFFFFF0u) << 7) ^ (((z3 << 13) ^ z3) >> 21);
+        z4 = ((z4 & 0xFFFFFF80u) << 13) ^ (((z4 << 3) ^ z4) >> 12);
+        return o;
+    }
+};
+static std::vector<int32_t> g_ftab, g_trig;
+static void load_tables(const std::string& dir) {
+    auto rd = [&](const char* name, std::vector<int32_t>& v, bool sgn) {
+        FILE* f = fopen((dir + "/" + name).c_str(), "r");
+        if (!f) { fprintf(stderr, "cannot open %s/%s\n", dir.c_str(), name); exit(1); }
+        unsigned x;
+        while (fscanf(f, "%x", &x) == 1) v.push_back(sgn && (x & 0x20000) ? (int32_t)x - 0x40000 : (int32_t)x);
+        fclose(f);
+    };
+    rd("hsv_ftab.mem", g_ftab, false);
+    rd("hsv_trig.mem", g_trig, true);
+    if (g_ftab.size() != 8192 || g_trig.size() != 2048) { fprintf(stderr, "bad table size\n"); exit(1); }
+}
+struct HwGauss {
+    Lfsr113 a, c; Taus88 b;
+    void init(uint32_t seed, uint32_t salt) {
+        a.init(seed, salt ^ 0x1F83D9ABu); b.init(seed, salt ^ 0x5BE0CD19u); c.init(seed, salt ^ 0xCBBB9D5Du);
+    }
+    inline void next(int64_t& n0, int64_t& n1) {       // 20 fraction bits
+        uint32_t wa = a.next(), wb = b.next(), wc = c.next();
+        uint64_t w = ((uint64_t)wa << 32) | wb;
+        int e = w ? __builtin_clzll(w) : 63;
+        int64_t r = g_ftab[(e << 7) | (wc & 127)];
+        unsigned ang = (wc >> 7) & 2047;
+        n0 = (g_trig[ang] * r + 256) >> 9;
+        n1 = (g_trig[(ang - 512) & 2047] * r + 256) >> 9;
+    }
+};
+// quantiser of the lane: p has 33 fraction bits
+static inline int hw_quant(int64_t p, int qmode, int* neg) {
+    int q = (int)((p >> 33) & 1023);
+    if (q & 512) q -= 1024;
+    *neg = q < 0;
+    int mag;
+    if (qmode == 2) mag = 7;
+    else if (qmode == 0) mag = (q > 7 || q < -7) ? 7 : (q < 0 ? -q : q);
+    else mag = (q > 3 || q < -4) ? 7 : (q < 0 ? (-2 * q - 1) : (2 * q + 1));
+    return (*neg << 3) | mag;
+}
+
 static double qfunc(double x) { return 0.5 * std::erfc(x / std::sqrt(2.0)); }
 // Union bound on the bit error rate of the (171,133) code, unquantised soft
 // decision. Information weight spectrum of the rate-1/2 code, d = 10, 12, ...
@@ -212,7 +288,9 @@ static void usage() {
     fprintf(stderr,
         "hsv_model ber  <rate 0..4> <qmode 1|3|4> <gain> <L> <ebn0 from> <to> <step> <max bits> <max errs> [threads] [W]\n"
         "hsv_model gen  <outprefix> <lanes> <steps> <rate> <qmode> <gain> <L> <ebn0> <seed>\n"
-        "hsv_model spread <steps> <seed>\n");
+        "hsv_model spread <steps> <seed>\n"
+        "hsv_model hw   <mem dir> <cores> <streams 1|2> <L> <rate> <qmode 0|1|2> <gain> <scale> <seed> <symbols> <noise offset, 23> [marks]\n"
+        "               gain/scale: register values (13 fraction bits). Prints cumulative counts per core.\n");
     exit(2);
 }
 
@@ -320,6 +398,63 @@ int main(int argc, char** argv) {
         printf("largest |A-B| seen: %ld (bound 10*7 = 70, must stay below 128)\n", ref.max_absdiff);
         printf("largest metric spread seen: %ld (bound 8*7 = 56)\n", ref.max_spread);
         return mism != 0;
+    } else if (mode == "hw") {
+        if (argc < 12) usage();
+        load_tables(argv[2]);
+        int ncore = atoi(argv[3]), C = atoi(argv[4]), L = atoi(argv[5]);
+        int rate = atoi(argv[6]), qmode = atoi(argv[7]);
+        int64_t gain = atoll(argv[8]), scale = atoll(argv[9]);
+        uint32_t seed = (uint32_t)strtoull(argv[10], 0, 0);
+        long nsym = atol(argv[11]);
+        int noff = argc > 12 ? atoi(argv[12]) : 23;
+        int64_t rnd = (qmode == 0) ? (1ll << 32) : 0;
+        int64_t c_pos = rnd + (gain << 20), c_neg = rnd - (gain << 20);
+        for (int core = 0; core < ncore; core++) {
+            uint32_t salt = 0x9E3779B9u * (uint32_t)(core + 1);
+            HwGauss g; g.init(seed, salt);
+            int64_t n0, n1;
+            for (int i = 0; i < noff; i++) g.next(n0, n1);
+            uint32_t prbs = ((seed ^ salt) & 0x7FFFFFFFu) | 1u;
+            unsigned enc[2] = {0, 0}; int ph[2] = {0, 0};
+            std::vector<uint8_t> src(nsym), sym[2];
+            std::vector<long> rawcum(nsym + 1, 0);
+            for (long j = 0; j < nsym; j++) {
+                int sb = ((prbs >> 30) ^ (prbs >> 27)) & 1;
+                prbs = ((prbs << 1) | sb) & 0x7FFFFFFFu;
+                int st = j % C;
+                int cd = code_of(enc[st], sb);
+                enc[st] = ((enc[st] << 1) | sb) & 63;
+                int keep = PUNC_MASK[rate][ph[st]];
+                if (++ph[st] == PUNC_LEN[rate]) ph[st] = 0;
+                g.next(n0, n1);
+                int ng0, ng1;
+                int q0 = hw_quant(n0 * scale + ((cd >> 1) ? c_neg : c_pos), qmode, &ng0);
+                int q1 = hw_quant(n1 * scale + ((cd & 1) ? c_neg : c_pos), qmode, &ng1);
+                rawcum[j + 1] = rawcum[j] + (ng0 != (cd >> 1)) + (ng1 != (cd & 1));
+                sym[st].push_back((keep & 2) ? q0 : (q0 & 8));
+                sym[st].push_back((keep & 1) ? q1 : (q1 & 8));
+                src[j] = (uint8_t)sb;
+            }
+            std::vector<uint8_t> out[2];
+            for (int st = 0; st < C; st++) { Decoder d(8, L); out[st] = d.decode(sym[st]); }
+            // cumulative decoded-bit errors in source order
+            printf("core %d:", core);
+            long errs = 0, nb = 0;
+            std::vector<long> marks;
+            for (int a = 13; a < argc; a++) {              // +n: bits mark, -n: raw errors of the first n symbols
+                long mk = atol(argv[a]);
+                if (mk >= 0) marks.push_back(mk);
+                else if (-mk <= nsym) printf(" raw(%ld sym) %ld;", -mk, rawcum[-mk]);
+            }
+            size_t mi = 0;
+            for (long j = 0; j < nsym; j++) {
+                size_t k = j / C;
+                if (k >= out[j % C].size()) break;
+                errs += (out[j % C][k] != src[j]); nb++;
+                while (mi < marks.size() && marks[mi] == nb) { printf(" bits %ld errs %ld raw %ld;", nb, errs, rawcum[nb]); mi++; }
+            }
+            printf(" all: bits %ld errs %ld; raw(%ld sym) %ld\n", nb, errs, nsym, rawcum[nsym]);
+        }
     } else usage();
     return 0;
 }

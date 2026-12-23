@@ -2,8 +2,9 @@
 # ooc.tcl -- out-of-context synthesis + implementation of one module on the
 # PYNQ-Z2 part, with post-route timing and utilisation.
 #
-#   vivado -mode batch -source ooc.tcl -tclargs <outdir> <top> <period_ns> \
-#          "<generic=value ...>" <file> [<file> ...]
+#   vivado -mode batch -source ooc.tcl -tclargs <outdir> <top> <period_ns> <file> [<file> ...]
+#   env OOC_GENERICS = "NAME=value NAME=value" (not an argument: vivado.bat
+#   splits arguments at '=')
 #
 # The top must have a clock port "clk" (a BUFG inside the top is what makes
 # clock skew and the buffer's own limit real; see ooc_wrap.v). Other clocks:
@@ -14,8 +15,7 @@
 set outdir  [lindex $argv 0]
 set top     [lindex $argv 1]
 set period  [lindex $argv 2]
-set gens    [lindex $argv 3]
-set files   [lrange $argv 4 end]
+set files   [lrange $argv 3 end]
 file mkdir $outdir
 cd $outdir
 set_param general.maxThreads 4
@@ -25,6 +25,7 @@ set place_dir [envd OOC_PLACE Default]
 set route_dir [envd OOC_ROUTE Explore]
 set physopt   [envd OOC_PHYSOPT AggressiveExplore]
 set synth_xtra [envd OOC_SYNTH ""]
+set gens [envd OOC_GENERICS ""]
 
 foreach f $files { read_verilog -sv $f }
 set gargs {}
