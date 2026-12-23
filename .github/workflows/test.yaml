@@ -1,8 +1,10 @@
 name: test
 on: [push, workflow_dispatch]
 jobs:
+  # The chip in info.yaml (tt_um_ashvin_viterbi2, src/project_v2.v) at RTL.
   test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
@@ -27,8 +29,10 @@ jobs:
         run: |
           cd test
           make clean
+          rm -f results.xml
           make
-          # make will return success even if the test fails, so check for failure in the results.xml
+          # make fails if a test does; the results file must exist and hold no failure either
+          test -s results.xml
           ! grep '<failure' results.xml
 
       - name: Test Summary
@@ -37,22 +41,25 @@ jobs:
           paths: "test/results.xml"
         if: always()
 
-      - name: upload vcd
+      - name: upload results
         if: success() || failure()
         uses: actions/upload-artifact@v4
         with:
-          name: test-vcd
+          name: test-results
           path: |
-            test/tb.vcd
             test/results.xml
             test/output/*
 
-  # The same suite on the RTL as the ASIC flow builds it: clock-gated
-  # path-metric banks and mux2 survivor rows (VITERBI_ICG, VITERBI_MUXLATCH),
-  # with the behavioral GF180 cell models in test/ (see ICG in test/Makefile).
-  test_icg:
+  # The same suite on the RTL as the ASIC flow builds it: the storage of the
+  # in-place core out of library cells (VITERBI_GF180: mux2 bits; VITERBI_SKY130:
+  # latches), with the behavioral cell models in test/ (see CELLS in test/Makefile).
+  test_cells:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        cells: [gf180, sky130]
     steps:
       - name: Checkout repo
         uses: actions/checkout@v6
@@ -72,12 +79,12 @@ jobs:
         shell: bash
         run: pip install -r test/requirements.txt
 
-      - name: Run tests (ICG=1)
+      - name: Run tests (CELLS=${{ matrix.cells }})
         run: |
           cd test
           make clean
-          make ICG=1 WAVES=0
-          # make returns success even if a test fails: look in results.xml (which must exist)
+          rm -f results.xml
+          make CELLS=${{ matrix.cells }}
           test -s results.xml
           ! grep '<failure' results.xml
 
@@ -91,5 +98,60 @@ jobs:
         if: success() || failure()
         uses: actions/upload-artifact@v4
         with:
-          name: test-icg-results
+          name: test-cells-${{ matrix.cells }}-results
+          path: test/results.xml
+
+  # The first chip (tt_um_ashvin_viterbi, src/project.v), which the FPGA builds
+  # still use: plain RTL, and as its ASIC flow built it (ICG=1: clock-gated
+  # path-metric banks and mux2 survivor rows).
+  test_v1:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: rtl
+            args: TOP=v1
+          - name: icg
+            args: TOP=v1 ICG=1
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Install iverilog
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install -y iverilog
+
+      - name: Setup python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: Install Python packages
+        shell: bash
+        run: pip install -r test/requirements.txt
+
+      - name: Run tests (${{ matrix.args }})
+        run: |
+          cd test
+          make clean
+          rm -f results.xml
+          make ${{ matrix.args }}
+          test -s results.xml
+          ! grep '<failure' results.xml
+
+      - name: Test Summary
+        uses: test-summary/action@v2.3
+        with:
+          paths: "test/results.xml"
+        if: always()
+
+      - name: upload results
+        if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-v1-${{ matrix.name }}-results
           path: test/results.xml
