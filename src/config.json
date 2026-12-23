@@ -1,7 +1,7 @@
 {
   "//": "Sky130 build of the second-generation top (project_v2). See the gf180 branch for the notes.",
   "PL_TARGET_DENSITY_PCT": 70,
-  "CLOCK_PERIOD": 25,
+  "CLOCK_PERIOD": 20,
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
   "RUN_LINTER": 1,
