@@ -22,3 +22,12 @@ them. LUT = slice LUTs, BRAM = RAMB36 + RAMB18, all after routing.
 | ber8_r1 | BER tester, 8 lanes | 2.7 | 277.8 | 20654 | 37483 | 56+4 | 32 | no floorplan, DSP to quantiser without a fabric register |
 | rx_r2 | receive chain, 2 streams | 2.576 / 5.0 | 336.0 / 205.7 | 5647 | 9621 | 8+6 | 0 | registered FIFO full flag, pipelined node sync; critical: frame sync counters |
 | ber12_r2pb | BER tester, 12 lanes | 2.8 | 294.5 | 31015 | 56826 | 84+6 | 48 | three lanes per clock region; critical: reset of the noise generators (350 loads), next -0.31 ns |
+
+## Full builds (rtl/top_hs.v: processing system, clocks, BER lanes, receive chain; everything placed and routed together)
+
+Bus clock 50 MHz. clk_b: BER lanes, clk_r: receive chain. "closes" means setup, hold and
+pulse width of every clock.
+
+| run | lanes | clk_b target / Fmax | clk_r target / Fmax | LUT | FF | BRAM tiles | DSP | closes | note |
+|---|---|---|---|---|---|---|---|---|---|
+| full12_r1 | 12 | 333.3 / 326.6 | 333.3 / 324.9 | 40202 (75.6 %) | 70236 (66.0 %) | 112.5 (80.4 %) | 52 | no, by 0.08 ns | floorplan_full.tcl; critical: FIFO write enable, clock enable, counters |

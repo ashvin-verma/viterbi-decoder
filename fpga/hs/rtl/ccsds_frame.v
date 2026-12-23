@@ -100,12 +100,22 @@ module ccsds_fsync #(
     // The comparisons are registers, so that a decision is two LUTs deep. The
     // bit counters' flags are made together with the count. rem and mcnt
     // change at the end of a byte or marker and are looked at 8 bits later at
-    // the earliest: their flags may be a clock behind.
+    // the earliest: they are counted a clock late (rem_ld .. mc_inc) and their
+    // flags are another clock behind.
     reg          bcnt7 = 1'b0, acnt31 = 1'b0;
     reg          last_byte = 1'b0, last_miss = 1'b0;
     reg [LW-1:0] fb_m1 = {LW{1'b0}};
+    reg          rem_ld = 1'b0, rem_dec = 1'b0, mc_clr = 1'b0, mc_inc = 1'b0;
     always @(posedge clk) begin
         fb_m1     <= frame_bytes - 1'b1;
+        rem_ld    <= v4 & ((st == S_SEARCH) ? (m_n | m_i) : (in_asm & acnt31));
+        rem_dec   <= v4 & (st != S_SEARCH) & ~in_asm & bcnt7;
+        if (rem_ld)       rem <= fb_m1;
+        else if (rem_dec) rem <= rem - 1'b1;
+        mc_clr    <= v4 & ((st == S_SEARCH) | (in_asm & acnt31 & m_same));
+        mc_inc    <= v4 & (st == S_LOCK) & in_asm & acnt31 & ~m_same;
+        if (mc_clr)       mcnt <= 3'd0;
+        else if (mc_inc)  mcnt <= mcnt + 3'd1;
         last_byte <= (rem == {LW{1'b0}});
         last_miss <= (mcnt == MISS - 1);
     end
@@ -118,7 +128,7 @@ module ccsds_fsync #(
             if (st == S_SEARCH) begin
                 if (m_n | m_i) begin
                     inv <= m_i; st <= S_CHECK; hit <= 1'b1;
-                    in_asm <= 1'b0; bcnt <= 3'd0; bcnt7 <= 1'b0; rem <= fb_m1; first <= 1'b1; mcnt <= 3'd0;
+                    in_asm <= 1'b0; bcnt <= 3'd0; bcnt7 <= 1'b0; first <= 1'b1;
                 end
             end else if (!in_asm) begin
                 byt  <= {byt[5:0], b4 ^ inv};
@@ -128,21 +138,20 @@ module ccsds_fsync #(
                     out_valid <= 1'b1; out_byte <= {byt, b4 ^ inv};
                     out_first <= first; out_last <= last_byte;
                     first <= 1'b0;
-                    rem   <= rem - 1'b1;
                     if (last_byte) begin in_asm <= 1'b1; acnt <= 5'd0; acnt31 <= 1'b0; end
                 end
             end else begin
                 acnt <= acnt + 5'd1;
                 acnt31 <= (acnt == 5'd30);
                 if (acnt31) begin
-                    in_asm <= 1'b0; bcnt <= 3'd0; bcnt7 <= 1'b0; rem <= fb_m1; first <= 1'b1;
+                    in_asm <= 1'b0; bcnt <= 3'd0; bcnt7 <= 1'b0; first <= 1'b1;
                     if (m_same) begin
-                        hit <= 1'b1; mcnt <= 3'd0; st <= S_LOCK; lock <= 1'b1;
+                        hit <= 1'b1; st <= S_LOCK; lock <= 1'b1;
                     end else begin
                         miss <= 1'b1;
                         if (st == S_CHECK || last_miss) begin
                             st <= S_SEARCH; lock <= 1'b0;
-                        end else mcnt <= mcnt + 3'd1;
+                        end
                     end
                 end
             end
@@ -236,10 +245,10 @@ module hsv_afifo #(
         if (wrst) begin
             wbin <= {(AW+1){1'b0}}; wgray <= {(AW+1){1'b0}};
         end else if (do_wr) begin
-            mem[wbin[AW-1:0]] <= wr_data;
             wbin  <= wbin_n;
             wgray <= wbin_n ^ (wbin_n >> 1);
         end
+        if (do_wr) mem[wbin[AW-1:0]] <= wr_data;      // (not gated by the reset: timing)
     end
     wire [AW:0] rbin_n = rbin + 1'b1;
     wire        empty  = (rgray == wg2);

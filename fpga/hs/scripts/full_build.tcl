@@ -40,9 +40,12 @@ if {$dcp eq ""} {
                hsv_awgn hsv_rx_unit hsv_axil hsv_sys hsv_clkgen top_hs} { read_verilog -sv $hs/rtl/$f.v }
     foreach f {hsv_ftab hsv_trig} { file copy -force $hs/rtl/$f.mem . }
     read_xdc $hs/../zynq_zc7020/constraints/ps7_pins.xdc
+    # one thread: every further one is a helper process of more than 1 GB
+    set_param general.maxThreads 1
     synth_design -top top_hs -part xc7z020clg400-1 -generic NLANE=$nlane -generic COPY=$copy \
         -generic MULT=$mult -generic DIV_B=$divb -generic DIV_R=$divr \
         -generic KHZ_B=$khzb -generic KHZ_R=$khzr -generic BUILD=32'h$build
+    set_param general.maxThreads 4
     report_utilization -file synth_util.rpt
     write_checkpoint -force synth.dcp
 } else {

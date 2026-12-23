@@ -34,7 +34,10 @@ foreach f $files {
 }
 set gargs {}
 foreach g $gens { lappend gargs -generic $g }
+# one thread: every further one is a helper process of more than 1 GB
+set_param general.maxThreads 1
 eval synth_design -top $top -part xc7z020clg400-1 -mode out_of_context {*}$gargs {*}$synth_xtra
+set_param general.maxThreads 4
 create_clock -period $period -name clk [get_ports clk]
 # a second, unrelated clock: OOC_CLK2 = "<port> <period_ns>"
 set clk2 [envd OOC_CLK2 ""]

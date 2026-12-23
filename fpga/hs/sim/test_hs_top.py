@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 import cocotb
+import cocotb.utils
 from cocotb.task import bridge, resume
 from cocotb.triggers import ClockCycles, RisingEdge
 
@@ -370,5 +371,41 @@ async def test_rx_host_fifo(dut):
             dut._log.info("stream %d: %d of %d frames out", s, len(out), nfr)
             assert len(out) >= nfr - 2 and out == frames[s][-len(out):]
         assert st[1]["slips"] == 1
+
+    await bridge(body)()
+
+
+@cocotb.test()
+async def test_commands(dut):
+    """The measuring functions and the command line of hs_board.py as they
+    are, with the simulation's clock instead of the wall clock."""
+    bus = await boot(dut)
+
+    class SimTime:
+        @staticmethod
+        def monotonic():
+            return cocotb.utils.get_sim_time("ns") * 1e-9
+
+        @staticmethod
+        def sleep(s):
+            bus.idle(max(1, int(s * 50e6)))
+
+    def body():
+        real, hb.time = hb.time, SimTime
+        try:
+            b = hb.Board(bus)
+            p = b.ber_point(0, 2.0, seconds=60e-6, seed=3)
+            dut._log.info("ber_point %s", {k: p[k] for k in ("bits", "errs", "ber", "raw", "raw_theory")})
+            assert p["bits"] > 15000 and 1e-3 < p["ber"] < 2e-2 and abs(p["raw"] - p["raw_theory"]) < 0.01
+            b.clocks(ber=False)
+            f = b.fer_point(0, 3.3, depth=1, seconds=150e-6, seed=5, settle=120e-6)
+            dut._log.info("fer_point %s", f)
+            for c in f["streams"]:
+                assert c["frames"] >= 5 and c["bad"] == 0 and c["corrected"] > 0
+            sys.argv = ["hs_board.py", "decode", "--rate", "7/8", "--ebn0", "6", "--frames", "6"]
+            hb.LocalBus = lambda: bus
+            hb.main()
+        finally:
+            hb.time = real
 
     await bridge(body)()

@@ -331,15 +331,19 @@ module hsv_rx_unit #(
         .cw_valid(cw_v), .cw_fail(cw_f), .cw_nerr(cw_n));
 
     // events of the fast side as toggles; mis stands still until the next window
-    reg [1:0]  t_win = 2'b00, t_sl = 2'b00, t_ov = 2'b00;
+    reg [1:0]  t_win = 2'b00, t_sl = 2'b00, t_ov = 2'b00, ev_win = 2'b00, ev_sl = 2'b00, ev_ov = 2'b00;
+    reg [12:0] mis_d = 13'd0;
     reg [25:0] mis_h = 26'd0;
     always @(posedge clk) begin
-        if (ns_valid) begin
-            t_win[slot] <= ~t_win[slot];
-            if (slot) mis_h[25:13] <= ns_mis; else mis_h[12:0] <= ns_mis;
-        end
-        if (ns_slip) t_sl[slot] <= ~t_sl[slot];
-        t_ov <= t_ov ^ f_ovf;
+        ev_win <= {ns_valid & slot, ns_valid & ~slot};
+        ev_sl  <= {ns_slip & slot, ns_slip & ~slot};
+        ev_ov  <= f_ovf;
+        mis_d  <= ns_mis;
+        t_win  <= t_win ^ ev_win;
+        t_sl   <= t_sl ^ ev_sl;
+        t_ov   <= t_ov ^ ev_ov;
+        if (ev_win[0]) mis_h[12:0]  <= mis_d;
+        if (ev_win[1]) mis_h[25:13] <= mis_d;
     end
 
     // ================================================================ per stream, aclk

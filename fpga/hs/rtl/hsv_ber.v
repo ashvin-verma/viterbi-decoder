@@ -24,6 +24,8 @@
 //                     CYC tells exactly)
 //   0x20 CYC_LO   R   snapshot: clk cycles run
 //   0x24 CYC_HI   R
+//   0x28 LANES    RW  one bit per core, all on after reset: a core that is off stays
+//                     in reset (counts nothing, hardly draws power)
 //   0x100 + 0x20*i, core i (snapshot):
 //        +0x00/04 ERRS  decoded bit errors        +0x08/0C BITS  decoded bits compared
 //        +0x10/14 RAW   channel sign errors (2 code bits per cycle)
@@ -56,6 +58,7 @@ module hsv_ber #(
     reg [16:0] r_gain = 17'd32768, r_scale = 17'd0;
     reg [31:0] r_seed = 32'h1234_5678;
     reg [47:0] r_limit = 48'd0;
+    reg [31:0] r_lanes = 32'hFFFF_FFFF;
     reg        t_start = 1'b0, t_stop = 1'b0, t_snap = 1'b0;   // toggles
     (* ASYNC_REG = "true" *) reg [2:0] a_run = 3'd0, a_sack = 3'd0;
     reg        snap_rdy = 1'b0;
@@ -67,7 +70,7 @@ module hsv_ber #(
     always @(posedge aclk) begin
         if (!arst_n) begin
             r_rate <= 3'd0; r_qmode <= 2'd0; r_gain <= 17'd32768; r_scale <= 17'd0;
-            r_seed <= 32'h1234_5678; r_limit <= 48'd0;
+            r_seed <= 32'h1234_5678; r_limit <= 48'd0; r_lanes <= 32'hFFFF_FFFF;
             t_start <= 1'b0; t_stop <= 1'b0; t_snap <= 1'b0; snap_rdy <= 1'b0;
             a_run <= 3'd0; a_sack <= 3'd0;
         end else begin
@@ -87,6 +90,7 @@ module hsv_ber #(
                     10'd5: r_seed  <= wr_data;
                     10'd6: r_limit[31:0]  <= wr_data;
                     10'd7: r_limit[47:32] <= wr_data[15:0];
+                    10'd10: r_lanes <= wr_data;
                     default: ;
                 endcase
             end
@@ -124,6 +128,7 @@ module hsv_ber #(
             10'd7: gl_rd <= {16'd0, r_limit[47:32]};
             10'd8: gl_rd <= f_cyc[31:0];
             10'd9: gl_rd <= {16'd0, f_cyc[47:32]};
+            10'd10: gl_rd <= r_lanes;
             default: gl_rd <= 32'd0;
         endcase
         ra1     <= rd_addr;
@@ -188,7 +193,7 @@ module hsv_ber #(
             // over the whole device
             (* keep = "true", shreg_extract = "no" *) reg [2:0] q_rst = 3'b111, q_run = 3'b000, q_snap = 3'b000;
             always @(posedge clk) begin
-                q_rst  <= {q_rst[1:0],  f_rst};
+                q_rst  <= {q_rst[1:0],  f_rst | ~r_lanes[g]};
                 q_run  <= {q_run[1:0],  f_run};
                 q_snap <= {q_snap[1:0], snap_sr[0]};
             end

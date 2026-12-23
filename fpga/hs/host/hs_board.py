@@ -8,9 +8,10 @@ and the CCSDS receive chain.
   hs_board.py [bus] decode --rate 1/2 [--ebn0 4] [--depth 1] [--frames 20]
 
 bus:  --local              on the board, as root, through /dev/mem (default)
-      --agent http://<board>:<port> --owner <name>
-                           from the PC through pynq_agent/agent.py, which must
-                           have this bitstream loaded (LOAD.md)
+      --agent http://<board>:<port>
+                           from the PC through pynq_agent/agent.py: loads this
+                           bitstream, keeps the web demo off the board meanwhile
+                           and puts the demo back at the end (LOAD.md)
 
 ber     every lane measures the same point with its own noise; prints decoded
         bit error rate, channel error rate against theory and, at rate 1/2, the
@@ -77,11 +78,40 @@ class LocalBus:
         return res
 
 
-def agent_bus(url, owner):
-    """Through the board's agent; the caller holds a lease under this name."""
-    sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "zynq_zc7020", "validate")))
-    import fbdev
-    return fbdev.AgentBus(url, token=os.environ.get("AGENT_TOKEN", ""), owner=owner)
+class AgentSession:
+    """Through the board's agent (zynq_zc7020/pynq_agent/agent.py): takes the
+    lease, which keeps the web demo off the board, loads viterbi_ps7_k7hs.bit,
+    and at the end loads the demo's bitstream again and gives the lease back.
+    If this program dies, the agent does the same once the lease has run out."""
+
+    TTL = 300
+
+    def __init__(self, url, owner="hs"):
+        sys.path.insert(0, os.path.normpath(os.path.join(HERE, "..", "..", "zynq_zc7020", "validate")))
+        import fbdev
+        self.bus = fbdev.AgentBus(url, token=os.environ.get("AGENT_TOKEN", ""))
+        self.owner = f"{owner}-{os.getpid()}"
+
+    def __enter__(self):
+        ping = self.bus.call("/ping")
+        if ping.get("lease"):
+            raise RuntimeError(f"the board is leased to {ping['lease']}")
+        self.k = ping.get("k") or 7
+        self.bus.call("/lease", {"owner": self.owner, "ttl_s": self.TTL})
+        self.bus.owner = self.owner
+        try:
+            self.bus.call("/program", {"k": 7, "variant": "hs"}, timeout=90)
+        except Exception:
+            self.__exit__()
+            raise
+        time.sleep(0.05)                             # MMCM lock
+        return self.bus
+
+    def __exit__(self, *exc):
+        try:
+            self.bus.call("/program", {"k": self.k}, timeout=90)
+        finally:
+            self.bus.call("/lease", {"owner": self.owner, "release": True})
 
 
 def seed_reg(seed):
@@ -129,6 +159,10 @@ class Board:
                       ["w", BER + 0x18, limit & 0xFFFFFFFF], ["w", BER + 0x1C, limit >> 32],
                       ["w", BER + 0x00, 1]])
 
+    def ber_lanes(self, n):
+        """Only the first n lanes run from the next start on (less power, less heat)."""
+        self.bus.run([["w", BER + 0x28, (1 << n) - 1]])
+
     def ber_stop(self):
         self.bus.run([["w", BER, 2]])
 
@@ -157,8 +191,9 @@ class Board:
                 break
         self.ber_stop()
         errs, bits, raw = (sum(x[i] for x in v) for i in range(3))
+        on = sum(x[1] > 0 for x in v)
         return {"ebn0": ebn0, "bits": bits, "errs": errs, "ber": errs / max(bits, 1),
-                "raw": raw / max(2 * cyc * self.lanes, 1), "raw_theory": qf(gain / scale),
+                "raw": raw / max(2 * cyc * on, 1), "raw_theory": qf(gain / scale),
                 "union_bound": union_bound(ebn0) if rate == 0 else None, "per_lane": v}
 
     # ------------------------------------------------------------ receive chain
@@ -265,8 +300,10 @@ class Board:
         self.rx_start()
         time.sleep(settle)
         self.rx_clear()
-        time.sleep(seconds)
-        g, st = self.rx_counters()
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:                # (every access renews the agent's lease)
+            time.sleep(max(0.0, min(20.0, end - time.monotonic())))
+            g, st = self.rx_counters()
         self.rx_stop()
         return {"ebn0": ebn0, "raw": g["raw"] / max(g["symbols"], 1), "raw_theory": qf(gain / scale), "streams": st}
 
@@ -275,22 +312,30 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--local", action="store_true")
     ap.add_argument("--agent")
-    ap.add_argument("--owner", default="hs")
     ap.add_argument("cmd", choices=("info", "ber", "fer", "decode"))
     ap.add_argument("--rate", default="1/2", choices=RATES)
     ap.add_argument("--ebn0", default="4")
     ap.add_argument("--seconds", type=float, default=10.0)
     ap.add_argument("--errors", type=int, default=0)
+    ap.add_argument("--lanes", type=int, default=0, help="ber: run only so many lanes")
     ap.add_argument("--qmode", default="15", choices=QMODE)
     ap.add_argument("--depth", type=int, default=1)
     ap.add_argument("--frames", type=int, default=20)
     a = ap.parse_args()
-    b = Board(agent_bus(a.agent, a.owner) if a.agent else LocalBus())
+    if a.agent:
+        with AgentSession(a.agent) as bus:
+            command(a, Board(bus))
+    else:
+        command(a, Board(LocalBus()))
+
+
+def command(a, b):
     rate, points = RATES[a.rate], [float(x) for x in a.ebn0.split(",")]
     if a.cmd == "info":
         for k, v in b.info().items():
             print(f"{k:18s} {v}")
     elif a.cmd == "ber":
+        b.ber_lanes(a.lanes or b.lanes)
         print("Eb/N0     bits      errors   BER        channel    theory     union bound")
         for e in points:
             p = b.ber_point(rate, e, QMODE[a.qmode], a.seconds, a.errors)
