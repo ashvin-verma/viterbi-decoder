@@ -68,7 +68,15 @@ module vit_word #(
   genvar b;
   generate
     for (b = 0; b < W; b = b + 1) begin : g_bit
+`ifdef VITERBI_SKY130_MUXLATCH
+      // mux2_1 with its output fed back, the GF180 circuit: 11.3 um2 against
+      // 15.0. The cell is two clocked inverters on one node and an output
+      // inverter, and while S and its inverse overlap only the pull-ups or
+      // only the pull-downs of both can conduct. Not proven in silicon.
+      sky130_fd_sc_hd__mux2_1 u_l (.A0(q[b]), .A1(d[b]), .S(en), .X(q[b]));
+`else
       sky130_fd_sc_hd__dlxtp_1 u_l (.D(d[b]), .GATE(en), .Q(q[b]));
+`endif
     end
   endgenerate
   wire _unused = clk;
