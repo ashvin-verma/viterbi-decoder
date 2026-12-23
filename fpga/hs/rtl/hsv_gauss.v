@@ -170,11 +170,16 @@ module hsv_gauss #(
     // r: 13 fraction bits, table: 16 -> product 29, rounded to 20
     (* use_dsp = "yes" *) reg signed [17:0] ca = 18'sd0, sa = 18'sd0, rb0 = 18'sd0, rb1 = 18'sd0;
     (* use_dsp = "yes" *) reg signed [35:0] mc = 36'sd0, ms = 36'sd0, pc = 36'sd0, ps = 36'sd0;
+    // one fabric register between each ROM and the multipliers: block RAM and
+    // DSP columns are not next to each other
+    (* dont_touch = "true" *) reg [17:0] tc2 = 18'd0, ts2 = 18'd0;
+    (* dont_touch = "true" *) reg [16:0] fd0 = 17'd0, fd1 = 17'd0;
     always @(posedge clk) begin
-        ca  <= $signed(tc1);
-        sa  <= $signed(ts1);
-        rb0 <= $signed({1'b0, f_data});
-        rb1 <= $signed({1'b0, f_data});
+        tc2 <= tc1; ts2 <= ts1; fd0 <= f_data; fd1 <= f_data;
+        ca  <= $signed(tc2);
+        sa  <= $signed(ts2);
+        rb0 <= $signed({1'b0, fd0});
+        rb1 <= $signed({1'b0, fd1});
         mc  <= ca * rb0;
         ms  <= sa * rb1;
         pc  <= mc + 36'sd256;

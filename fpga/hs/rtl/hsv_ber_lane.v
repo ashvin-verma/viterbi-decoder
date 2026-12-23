@@ -24,9 +24,9 @@
 //
 // rst (synchronous, >= 32 clocks) loads the seeds and clears everything; run
 // lets bits flow. Counting stops when run falls; a new measurement starts
-// with rst. Counters are 48 bits in three 16-bit sections with registered
+// with rst. Counters are 48 bits in six 8-bit sections with registered
 // carries, and snap copies them (section by section, so the copy is
-// consistent) to the s_* outputs, which then stand still.
+// consistent) to the s_* outputs, which then stand still (6 clocks later).
 //
 //   s_errs  decoded bits that differ from the source
 //   s_raw   code bits whose sign the noise flipped (punctured ones included),
@@ -40,23 +40,26 @@ module hsv_cnt48 (
     input  wire        clr,
     input  wire [1:0]  inc,
     input  wire        snap,
-    output reg  [47:0] s = 48'd0
+    output reg  [47:0] s = 48'd0,
+    input  wire [47:0] lim,        // hit: the count was lim seven clocks ago
+    output reg         hit = 1'b0
 );
-    reg [16:0] a = 17'd0, b = 17'd0;
-    reg [15:0] c = 16'd0;
-    reg        sn1 = 1'b0, sn2 = 1'b0;
+    reg [8:0] q [0:5];             // {carry, 8 bits}
+    reg [5:0] sn = 6'd0;
+    reg [5:0] eq = 6'd0;
+    reg [4:0] dl [0:5];            // section k is k clocks behind: delay its flag 5-k
+    integer k;
+    initial for (k = 0; k < 6; k = k + 1) begin q[k] = 9'd0; dl[k] = 5'd0; end
     always @(posedge clk) begin
-        if (clr) begin
-            a <= 17'd0; b <= 17'd0; c <= 16'd0;
-        end else begin
-            a <= {1'b0, a[15:0]} + {15'd0, inc};
-            b <= {1'b0, b[15:0]} + {16'd0, a[16]};
-            c <= c + {15'd0, b[16]};
+        for (k = 0; k < 6; k = k + 1) begin
+            if (clr) q[k] <= 9'd0;
+            else     q[k] <= {1'b0, q[k][7:0]} + ((k == 0) ? {7'd0, inc} : {8'd0, q[(k == 0) ? 0 : k - 1][8]});
+            if (sn[k]) s[8*k +: 8] <= q[k][7:0];
+            eq[k] <= (q[k][7:0] == lim[8*k +: 8]);
+            dl[k] <= {dl[k][3:0], eq[k]};
         end
-        sn1 <= snap; sn2 <= sn1;
-        if (snap) s[15:0]  <= a[15:0];
-        if (sn1)  s[31:16] <= b[15:0];
-        if (sn2)  s[47:32] <= c;
+        sn  <= {sn[4:0], snap};
+        hit <= eq[5] & dl[4][0] & dl[3][1] & dl[2][2] & dl[1][3] & dl[0][4];
     end
 endmodule
 
@@ -64,6 +67,7 @@ module hsv_ber_lane #(
     parameter ARCH = 2,
     parameter L    = 124,
     parameter AW   = 9,
+    parameter COPY = 1,
     parameter IDX  = 0             // lane number: different seeds
 ) (
     input  wire        clk,
@@ -214,7 +218,7 @@ module hsv_ber_lane #(
 
     // ---------------------------------------------------------------- decoder
     wire dv, db;
-    hsv_core #(.ARCH(ARCH), .L(L), .AW(AW)) u_core (
+    hsv_core #(.ARCH(ARCH), .L(L), .AW(AW), .COPY(COPY)) u_core (
         .clk(clk), .rst(rst_c), .in_valid(sv), .in_s0(s0), .in_s1(s1),
         .out_valid(dv), .out_bit(db));
 
@@ -238,9 +242,9 @@ module hsv_ber_lane #(
         e_v <= dv & run_r & ~rst_r;
         e_x <= dv & run_r & ~rst_r & (db ^ rb);
     end
-    hsv_cnt48 u_cerr (.clk(clk), .clr(rst_r), .inc({1'b0, e_x}), .snap(snap), .s(s_errs));
-    hsv_cnt48 u_cbit (.clk(clk), .clr(rst_r), .inc({1'b0, e_v}), .snap(snap), .s(s_bits));
-    hsv_cnt48 u_craw (.clk(clk), .clr(rst_r), .inc(run_r ? raw : 2'd0), .snap(snap), .s(s_raw));
+    hsv_cnt48 u_cerr (.clk(clk), .clr(rst_r), .inc({1'b0, e_x}), .snap(snap), .s(s_errs), .lim(48'd0), .hit());
+    hsv_cnt48 u_cbit (.clk(clk), .clr(rst_r), .inc({1'b0, e_v}), .snap(snap), .s(s_bits), .lim(48'd0), .hit());
+    hsv_cnt48 u_craw (.clk(clk), .clr(rst_r), .inc(run_r ? raw : 2'd0), .snap(snap), .s(s_raw), .lim(48'd0), .hit());
 endmodule
 
 `default_nettype wire

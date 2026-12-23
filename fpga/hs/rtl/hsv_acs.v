@@ -43,7 +43,8 @@
 
 module hsv_acs #(
     parameter ARCH = 2,
-    parameter W    = 8
+    parameter W    = 8,
+    parameter COPY = 1             // ARCH 2: a copy of the candidates per user
 ) (
     input  wire        clk,
     input  wire        clr,        // with en timing: clear metrics instead of a step
@@ -123,36 +124,51 @@ module hsv_acs #(
             // ring: a1/b1 -(compare)-> copies/d2 -(select, add)-> a1/b1
             //
             // A state's candidates are needed, one clock later, by its two
-            // successors and by itself (hold). Each user has its own copy
-            // (pa0..ob below), so that the copy can sit next to the adder
-            // that reads it and the long wire between a state and its
-            // successor is a wire between two registers. Only the decision
-            // d2 still has to travel inside the select-add clock.
+            // successors and by itself (hold). COPY = 1: each user has its
+            // own copy (pa0..ob below), so that the copy can sit next to the
+            // adder that reads it and the long wire between a state and its
+            // successor is a wire between two registers; only the decision
+            // d2 still has to travel inside the select-add clock. COPY = 0:
+            // one copy per state, 2048 flip-flops less and a few percent
+            // slower (the choice when many cores have to share the device).
             reg [63:0]     d2 = 64'd0;
             reg            v2 = 1'b0;
             always @(posedge clk) begin
                 d2 <= d; v2 <= v1;
                 dec <= d2; dec_valid <= v2;
             end
+            reg [W*64-1:0] a2 = {(W*64){1'b0}}, b2 = {(W*64){1'b0}};
+            if (COPY == 0) begin : g_one
+                always @(posedge clk) begin a2 <= a1; b2 <= b1; end
+            end
             for (s = 0; s < 64; s = s + 1) begin : g_st
                 localparam P0 = s >> 1;
                 localparam P1 = (s >> 1) | 32;
                 localparam [1:0] CA = code(P0, s & 1);
                 localparam [1:0] CB = code(P1, s & 1);
-                (* dont_touch = "true" *) reg [W-1:0] pa0 = {W{1'b0}}, pb0 = {W{1'b0}};   // candidates of P0
-                (* dont_touch = "true" *) reg [W-1:0] pa1 = {W{1'b0}}, pb1 = {W{1'b0}};   // candidates of P1
-                (* dont_touch = "true" *) reg [W-1:0] oa = {W{1'b0}}, ob = {W{1'b0}};     // the state's own
-                always @(posedge clk) begin
-                    pa0 <= a1[W*P0 +: W]; pb0 <= b1[W*P0 +: W];
-                    pa1 <= a1[W*P1 +: W]; pb1 <= b1[W*P1 +: W];
-                    oa  <= a1[W*s +: W];  ob  <= b1[W*s +: W];
+                wire [W-1:0] ua0, ub0, ua1, ub1, uoa, uob;
+                if (COPY != 0) begin : g_cp
+                    (* dont_touch = "true" *) reg [W-1:0] pa0 = {W{1'b0}}, pb0 = {W{1'b0}};   // candidates of P0
+                    (* dont_touch = "true" *) reg [W-1:0] pa1 = {W{1'b0}}, pb1 = {W{1'b0}};   // candidates of P1
+                    (* dont_touch = "true" *) reg [W-1:0] oa = {W{1'b0}}, ob = {W{1'b0}};     // the state's own
+                    always @(posedge clk) begin
+                        pa0 <= a1[W*P0 +: W]; pb0 <= b1[W*P0 +: W];
+                        pa1 <= a1[W*P1 +: W]; pb1 <= b1[W*P1 +: W];
+                        oa  <= a1[W*s +: W];  ob  <= b1[W*s +: W];
+                    end
+                    assign ua0 = pa0; assign ub0 = pb0; assign ua1 = pa1; assign ub1 = pb1;
+                    assign uoa = oa;  assign uob = ob;
+                end else begin : g_sh
+                    assign ua0 = a2[W*P0 +: W]; assign ub0 = b2[W*P0 +: W];
+                    assign ua1 = a2[W*P1 +: W]; assign ub1 = b2[W*P1 +: W];
+                    assign uoa = a2[W*s +: W];  assign uob = b2[W*s +: W];
                 end
-                wire [W-1:0] ma  = d2[P0] ? pb0 : pa0;
-                wire [W-1:0] mb  = d2[P1] ? pb1 : pa1;
+                wire [W-1:0] ma  = d2[P0] ? ub0 : ua0;
+                wire [W-1:0] mb  = d2[P1] ? ub1 : ua1;
                 wire [3:0]   bma = bm_r[s >> 2][4*CA +: 4];
                 wire [3:0]   bmb = bm_r[s >> 2][4*CB +: 4];
-                wire [W-1:0] xa  = en_r[s] ? ma : oa;
-                wire [W-1:0] xb  = en_r[s] ? mb : ob;
+                wire [W-1:0] xa  = en_r[s] ? ma : uoa;
+                wire [W-1:0] xb  = en_r[s] ? mb : uob;
                 always @(posedge clk) begin
                     if (clr_r[s >> 2]) begin
                         a1[W*s +: W] <= {W{1'b0}};

@@ -30,15 +30,15 @@ def union_bound(e_db):
 
 def points(k):
     pts = []
-    soft = [(2.0, 2e6), (2.5, 2e6), (3.0, 4e6), (3.5, 1e7), (4.0, 4e7), (4.5, 2e8), (5.0, 8e8), (5.5, 3e9)]
+    soft = [(2.0, 2e6), (2.5, 2e6), (3.0, 4e6), (3.5, 1e7), (4.0, 4e7), (4.5, 1.5e8), (5.0, 3e8), (5.5, 6e8)]
     for e, n in soft:
         pts.append((0, 0, 32768, e, n * k))        # 15 levels, amplitude 4.0 steps
         pts.append((0, 1, 22528, e, n * k))        # 8 levels, amplitude 2.75 steps
-    for e, n in [(4.0, 2e6), (5.0, 5e6), (6.0, 4e7), (6.5, 1e8), (7.0, 4e8)]:
+    for e, n in [(4.0, 2e6), (5.0, 5e6), (6.0, 4e7), (6.5, 1e8), (7.0, 2e8)]:
         pts.append((0, 2, 32768, e, n * k))        # hard decision
     for rate, es in [(1, (4.0, 4.5, 5.0)), (2, (4.5, 5.0, 5.5)), (3, (5.5, 6.0, 6.5)), (4, (6.0, 6.5, 7.0))]:
         for i, e in enumerate(es):
-            pts.append((rate, 0, 32768, e, (2e7, 5e7, 1.5e8)[i] * k))
+            pts.append((rate, 0, 32768, e, (2e7, 5e7, 1e8)[i] * k))
     return pts
 
 
@@ -58,7 +58,7 @@ def main():
 
     def run(job):
         pi, rate, qmode, gain, scale, e, ncore, nsym, seed = job
-        r = subprocess.run(["nice", "-n", "10", model, "hw", memdir, str(ncore), "2", "124", str(rate), str(qmode),
+        r = subprocess.run([model, "hw", memdir, str(ncore), "2", "124", str(rate), str(qmode),
                             str(gain), str(scale), str(seed), str(nsym)], capture_output=True, text=True, check=True)
         bits = errs = raw = sym = 0
         for line in r.stdout.splitlines():

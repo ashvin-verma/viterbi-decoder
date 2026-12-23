@@ -33,6 +33,7 @@ module hsv_core #(
     parameter W    = 8,
     parameter L    = 124,
     parameter AW   = 9,
+    parameter COPY = 1,            // ARCH 2: 1 = fastest, 0 = 2048 flip-flops less (see hsv_acs.v)
     parameter LIFO_STYLE = "distributed"
 ) (
     input  wire       clk,
@@ -64,7 +65,7 @@ module hsv_core #(
 
     wire [63:0] dec;
     wire        dec_valid;
-    hsv_acs #(.ARCH(ARCH), .W(W)) u_acs (
+    hsv_acs #(.ARCH(ARCH), .W(W), .COPY(COPY)) u_acs (
         .clk(clk), .clr(c_clr), .en(c_en),
         .k0a(k0a), .k0b(k0b), .k1a(k1a), .k1b(k1b),
         .dec(dec), .dec_valid(dec_valid));

@@ -20,7 +20,8 @@
 //   0x10 SCALE    RW  [16:0] noise sigma in quantiser steps, 13 fraction bits
 //   0x14 SEED     RW
 //   0x18 LIMIT_LO RW  stop by itself after this many clk cycles of running
-//   0x1C LIMIT_HI RW  [15:0]                               (0 = run until stopped)
+//   0x1C LIMIT_HI RW  [15:0]  (0 = run until stopped; it stops 9 cycles later,
+//                     CYC tells exactly)
 //   0x20 CYC_LO   R   snapshot: clk cycles run
 //   0x24 CYC_HI   R
 //   0x100 + 0x20*i, core i (snapshot):
@@ -34,7 +35,8 @@ module hsv_ber #(
     parameter NCORE = 2,
     parameter ARCH  = 2,
     parameter L     = 124,
-    parameter AW    = 9
+    parameter AW    = 9,
+    parameter COPY  = 0            // see hsv_acs.v; 0 fits more cores
 ) (
     input  wire        clk,         // fast
     input  wire        aclk,        // register bus
@@ -132,18 +134,16 @@ module hsv_ber #(
     (* ASYNC_REG = "true" *) reg [2:0] s_start = 3'd0, s_stop = 3'd0, s_snap = 3'd0;
     reg [6:0]  seq = 7'd0;
     reg        seq_on = 1'b0;
-    reg [9:0]  snap_sr = 10'd0;
+    reg [15:0] snap_sr = 16'd0;
     wire       p_start = s_start[2] ^ s_start[1];
     wire       p_stop  = s_stop[2]  ^ s_stop[1];
     wire       p_snap  = s_snap[2]  ^ s_snap[1];
 
-    // cycle counter and limit, in 16-bit sections
-    reg [16:0] cy0 = 17'd0, cy1 = 17'd0;
-    reg [15:0] cy2 = 16'd0;
-    reg [2:0]  lim_eq = 3'd0;
+    // cycle counter (as the lanes' counters: 8-bit sections) and limit
     reg        lim_hit = 1'b0, lim_on = 1'b0;
-    reg [47:0] s_cyc = 48'd0;
-    assign f_cyc = s_cyc;
+    wire       cy_hit;
+    hsv_cnt48 u_cyc (.clk(clk), .clr(f_rst), .inc({1'b0, f_run}), .snap(snap_sr[0]), .s(f_cyc),
+                     .lim(r_limit), .hit(cy_hit));
 
     always @(posedge clk) begin
         s_start <= {s_start[1:0], t_start};
@@ -161,22 +161,11 @@ module hsv_ber #(
             f_run <= 1'b0;
         end
 
-        if (f_rst) begin
-            cy0 <= 17'd0; cy1 <= 17'd0; cy2 <= 16'd0;
-        end else begin
-            cy0 <= {1'b0, cy0[15:0]} + {16'd0, f_run};
-            cy1 <= {1'b0, cy1[15:0]} + {16'd0, cy0[16]};
-            cy2 <= cy2 + {15'd0, cy1[16]};
-        end
         lim_on  <= (r_limit != 48'd0);
-        lim_eq  <= {cy2 == r_limit[47:32], cy1[15:0] == r_limit[31:16], cy0[15:0] == r_limit[15:0]};
-        lim_hit <= lim_on & f_run & (&lim_eq);
+        lim_hit <= lim_on & f_run & cy_hit;
 
-        snap_sr <= {snap_sr[8:0], p_snap};
-        if (snap_sr[0]) s_cyc[15:0]  <= cy0[15:0];
-        if (snap_sr[1]) s_cyc[31:16] <= cy1[15:0];
-        if (snap_sr[2]) s_cyc[47:32] <= cy2;
-        if (snap_sr[9]) f_sack <= ~f_sack;       // the lanes have theirs by now
+        snap_sr <= {snap_sr[14:0], p_snap};
+        if (snap_sr[15]) f_sack <= ~f_sack;      // the lanes have theirs by now
     end
 
     // ---------------------------------------------------------------- lanes
@@ -199,7 +188,7 @@ module hsv_ber #(
                 q_snap <= {q_snap[1:0], snap_sr[0]};
             end
             wire l_rst = q_rst[2], l_run = q_run[2], l_snap = q_snap[2];
-            hsv_ber_lane #(.ARCH(ARCH), .L(L), .AW(AW), .IDX(g)) u_lane (
+            hsv_ber_lane #(.ARCH(ARCH), .L(L), .AW(AW), .COPY(COPY), .IDX(g)) u_lane (
                 .clk(clk), .rst(l_rst), .run(l_run),
                 .rate(r_rate), .qmode(r_qmode), .gain(r_gain), .scale(r_scale), .seed(r_seed),
                 .f_addr(fa[13*g +: 13]), .f_data(fq[17*g +: 17]),
