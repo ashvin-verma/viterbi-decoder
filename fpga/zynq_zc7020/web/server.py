@@ -1797,6 +1797,8 @@ def _cleanup_limiters():
         decode_limiter.cleanup()
         fpga_limiter.cleanup()
         general_limiter.cleanup()
+        ber_limiter.cleanup()    # a bucket idle 300 s is full again for
+        bulk_limiter.cleanup()   # both, so dropping it changes nothing
 
 
 # =========================================================================
@@ -1853,10 +1855,15 @@ if __name__ == "__main__":
     try:
         from waitress import serve
         print("Starting production server (waitress)...")
-        serve(app, host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), threads=4,
+        # Loopback only: cloudflared is the only intended client. On 0.0.0.0
+        # anyone on the LAN could reach the server directly and spoof
+        # CF-Connecting-IP to dodge the per-IP rate limits.
+        serve(app, host=os.environ.get("HOST", "127.0.0.1"),
+              port=int(os.environ.get("PORT", 5000)), threads=4,
               channel_timeout=30, recv_bytes=16384,
               url_scheme="https")
     except ImportError:
         print("WARNING: waitress not installed, using Flask dev server")
         print("  Install for production: pip install waitress")
-        app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False)
+        app.run(host=os.environ.get("HOST", "127.0.0.1"),
+                port=int(os.environ.get("PORT", 5000)), debug=False)
