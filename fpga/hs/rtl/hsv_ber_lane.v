@@ -91,8 +91,12 @@ module hsv_ber_lane #(
     localparam [31:0] SALT = 32'h9E3779B9 * (IDX + 1);
 
     (* keep = "true" *) reg rst_r = 1'b1, rst_c = 1'b1;
-    reg run_r = 1'b0;
-    always @(posedge clk) begin rst_r <= rst; rst_c <= rst; run_r <= run & ~rst; end
+    (* keep = "true" *) reg [5:0] rst_g = 6'h3F;           // noise generators
+    (* keep = "true" *) reg run_r = 1'b0, run_p = 1'b0;    // run_p: the PRBS
+    always @(posedge clk) begin
+        rst_r <= rst; rst_c <= rst; rst_g <= {6{rst}};
+        run_r <= run & ~rst; run_p <= run & ~rst;
+    end
 
     // ---------------------------------------------------------------- source and encoder
     reg  [30:0] prbs = 31'd1;
@@ -134,7 +138,7 @@ module hsv_ber_lane #(
     reg [1:0] d1_k = 2'b00;
     always @(posedge clk) begin
         if (rst_r)      prbs <= pseed;
-        else if (run_r) prbs <= {prbs[29:0], sb};
+        else if (run_p) prbs <= {prbs[29:0], sb};
         d1_v  <= run_r;
         d1_c0 <= ^(ereg & 7'o117);
         d1_c1 <= ^(ereg & 7'o155);
@@ -143,7 +147,7 @@ module hsv_ber_lane #(
 
     // ---------------------------------------------------------------- noise and channel
     wire signed [24:0] n0, n1;
-    hsv_gauss #(.SALT(SALT)) u_gauss (.clk(clk), .init(rst_r), .seed(seed),
+    hsv_gauss #(.SALT(SALT)) u_gauss (.clk(clk), .init(rst_g), .seed(seed),
                                       .f_addr(f_addr), .f_data(f_data), .n0(n0), .n1(n1));
 
     // +-gain with 33 fraction bits, plus one half for rounding (qmode 0)

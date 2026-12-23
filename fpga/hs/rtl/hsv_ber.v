@@ -18,7 +18,7 @@
 //                     [5:4] quantiser 0 = 15 levels, 1 = 8 levels, 2 = hard
 //   0x0C GAIN     RW  [16:0] signal amplitude in quantiser steps, 13 fraction bits
 //   0x10 SCALE    RW  [16:0] noise sigma in quantiser steps, 13 fraction bits
-//   0x14 SEED     RW
+//   0x14 SEED     RW  bits 31 and 0 make no difference: seeds 2k and 2k+1 are the same run
 //   0x18 LIMIT_LO RW  stop by itself after this many clk cycles of running
 //   0x1C LIMIT_HI RW  [15:0]  (0 = run until stopped; it stops 9 cycles later,
 //                     CYC tells exactly)
@@ -93,41 +93,46 @@ module hsv_ber #(
         end
     end
 
-    // read: registered, one clock after rd_addr
+    // read: two clocks after rd_addr. Every lane first picks its word into a
+    // register of its own, so that nothing but registers connects the lanes.
     wire [7:0] NC8 = NCORE;
     wire [3:0] C4  = C;
     wire [7:0] L8  = L;
-    reg  [31:0] core_rd;
+    reg  [31:0] lane_rd [0:NCORE-1];
+    reg  [31:0] core_rd, gl_rd = 32'd0;
+    reg  [9:0]  ra1 = 10'd0;
     integer ci;
-    always @* begin
-        core_rd = 32'd0;
-        for (ci = 0; ci < NCORE; ci = ci + 1) begin
-            if (rd_addr[9:3] == 7'd8 + ci) begin
-                case (rd_addr[2:0])
-                    3'd0: core_rd = f_errs[48*ci +: 32];
-                    3'd1: core_rd = {16'd0, f_errs[48*ci + 32 +: 16]};
-                    3'd2: core_rd = f_bits[48*ci +: 32];
-                    3'd3: core_rd = {16'd0, f_bits[48*ci + 32 +: 16]};
-                    3'd4: core_rd = f_raw[48*ci +: 32];
-                    3'd5: core_rd = {16'd0, f_raw[48*ci + 32 +: 16]};
-                    default: core_rd = 32'd0;
-                endcase
-            end
-        end
-    end
     always @(posedge aclk) begin
+        for (ci = 0; ci < NCORE; ci = ci + 1) begin
+            case (rd_addr[2:0])
+                3'd0: lane_rd[ci] <= f_errs[48*ci +: 32];
+                3'd1: lane_rd[ci] <= {16'd0, f_errs[48*ci + 32 +: 16]};
+                3'd2: lane_rd[ci] <= f_bits[48*ci +: 32];
+                3'd3: lane_rd[ci] <= {16'd0, f_bits[48*ci + 32 +: 16]};
+                3'd4: lane_rd[ci] <= f_raw[48*ci +: 32];
+                3'd5: lane_rd[ci] <= {16'd0, f_raw[48*ci + 32 +: 16]};
+                default: lane_rd[ci] <= 32'd0;
+            endcase
+        end
         case (rd_addr)
-            10'd1: rd_data <= {L8, 4'd0, C4, NC8, 6'd0, snap_rdy, a_run[2]};
-            10'd2: rd_data <= {26'd0, r_qmode, 1'b0, r_rate};
-            10'd3: rd_data <= {15'd0, r_gain};
-            10'd4: rd_data <= {15'd0, r_scale};
-            10'd5: rd_data <= r_seed;
-            10'd6: rd_data <= r_limit[31:0];
-            10'd7: rd_data <= {16'd0, r_limit[47:32]};
-            10'd8: rd_data <= f_cyc[31:0];
-            10'd9: rd_data <= {16'd0, f_cyc[47:32]};
-            default: rd_data <= core_rd;
+            10'd1: gl_rd <= {L8, 4'd0, C4, NC8, 6'd0, snap_rdy, a_run[2]};
+            10'd2: gl_rd <= {26'd0, r_qmode, 1'b0, r_rate};
+            10'd3: gl_rd <= {15'd0, r_gain};
+            10'd4: gl_rd <= {15'd0, r_scale};
+            10'd5: gl_rd <= r_seed;
+            10'd6: gl_rd <= r_limit[31:0];
+            10'd7: gl_rd <= {16'd0, r_limit[47:32]};
+            10'd8: gl_rd <= f_cyc[31:0];
+            10'd9: gl_rd <= {16'd0, f_cyc[47:32]};
+            default: gl_rd <= 32'd0;
         endcase
+        ra1     <= rd_addr;
+        rd_data <= core_rd;
+    end
+    always @* begin
+        core_rd = gl_rd;
+        for (ci = 0; ci < NCORE; ci = ci + 1)
+            if (ra1[9:3] == 7'd8 + ci) core_rd = lane_rd[ci];
     end
 
     // ---------------------------------------------------------------- fast side

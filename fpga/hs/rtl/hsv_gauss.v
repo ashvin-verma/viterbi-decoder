@@ -24,7 +24,7 @@
 // lfsr113), 96 bits per clock, each new bit an XOR of three state bits.
 //
 // Outputs: signed, 20 fraction bits (|n| < 9.5), new pair every clock from
-// 12 clocks after init falls. The radius table is outside (hsv_ftab) so that
+// 13 clocks after init falls. The radius table is outside (hsv_ftab) so that
 // two generators can share one block RAM through its two ports.
 // =============================================================================
 `default_nettype none
@@ -34,7 +34,7 @@ module hsv_taus88 #(
     parameter [31:0] SALT = 32'd0
 ) (
     input  wire        clk,
-    input  wire        init,
+    input  wire [1:0]  init,       // two copies of the same signal
     input  wire [31:0] seed,
     output reg  [31:0] o = 32'd0
 );
@@ -43,13 +43,9 @@ module hsv_taus88 #(
     wire [31:0] n2 = ((s2 & 32'hFFFFFFF8) << 4)  ^ (((s2 << 2)  ^ s2) >> 25);
     wire [31:0] n3 = ((s3 & 32'hFFFFFFF0) << 17) ^ (((s3 << 3)  ^ s3) >> 11);
     always @(posedge clk) begin
-        if (init) begin
-            s1 <= (seed ^ SALT ^ 32'h243F6A88) | 32'h8000_0000;
-            s2 <= (seed ^ SALT ^ 32'h85A308D3) | 32'h8000_0000;
-            s3 <= (seed ^ SALT ^ 32'h13198A2E) | 32'h8000_0000;
-        end else begin
-            s1 <= n1; s2 <= n2; s3 <= n3;
-        end
+        s1 <= init[0] ? (seed ^ SALT ^ 32'h243F6A88) | 32'h8000_0000 : n1;
+        s2 <= init[1] ? (seed ^ SALT ^ 32'h85A308D3) | 32'h8000_0000 : n2;
+        s3 <= init[1] ? (seed ^ SALT ^ 32'h13198A2E) | 32'h8000_0000 : n3;
         o <= s1 ^ s2 ^ s3;
     end
 endmodule
@@ -59,7 +55,7 @@ module hsv_lfsr113 #(
     parameter [31:0] SALT = 32'd0
 ) (
     input  wire        clk,
-    input  wire        init,
+    input  wire [1:0]  init,       // two copies of the same signal
     input  wire [31:0] seed,
     output reg  [31:0] o = 32'd0
 );
@@ -69,14 +65,10 @@ module hsv_lfsr113 #(
     wire [31:0] n3 = ((z3 & 32'hFFFFFFF0) << 7)  ^ (((z3 << 13) ^ z3) >> 21);
     wire [31:0] n4 = ((z4 & 32'hFFFFFF80) << 13) ^ (((z4 << 3)  ^ z4) >> 12);
     always @(posedge clk) begin
-        if (init) begin
-            z1 <= (seed ^ SALT ^ 32'h03707344) | 32'h8000_0000;
-            z2 <= (seed ^ SALT ^ 32'hA4093822) | 32'h8000_0000;
-            z3 <= (seed ^ SALT ^ 32'h299F31D0) | 32'h8000_0000;
-            z4 <= (seed ^ SALT ^ 32'h082EFA98) | 32'h8000_0000;
-        end else begin
-            z1 <= n1; z2 <= n2; z3 <= n3; z4 <= n4;
-        end
+        z1 <= init[0] ? (seed ^ SALT ^ 32'h03707344) | 32'h8000_0000 : n1;
+        z2 <= init[0] ? (seed ^ SALT ^ 32'hA4093822) | 32'h8000_0000 : n2;
+        z3 <= init[1] ? (seed ^ SALT ^ 32'h299F31D0) | 32'h8000_0000 : n3;
+        z4 <= init[1] ? (seed ^ SALT ^ 32'h082EFA98) | 32'h8000_0000 : n4;
         o <= z1 ^ z2 ^ z3 ^ z4;
     end
 endmodule
@@ -101,18 +93,19 @@ module hsv_gauss #(
     parameter [31:0] SALT = 32'd0
 ) (
     input  wire               clk,
-    input  wire               init,       // synchronous, loads the seeds
+    input  wire [5:0]         init,       // synchronous, loads the seeds; six copies of one register,
+                                          // each has some 60 state bits to set
     input  wire [31:0]        seed,
-    output reg  [12:0]        f_addr = 13'd0,
+    output wire [12:0]        f_addr,
     input  wire [16:0]        f_data,     // hsv_ftab, two clocks after f_addr
     output wire signed [24:0] n0,
     output wire signed [24:0] n1
 );
     // ---------------------------------------------------------------- uniform bits
     wire [31:0] wa, wb, wc;
-    hsv_lfsr113 #(.SALT(SALT ^ 32'h1F83D9AB)) u_a (.clk(clk), .init(init), .seed(seed), .o(wa));
-    hsv_taus88  #(.SALT(SALT ^ 32'h5BE0CD19)) u_b (.clk(clk), .init(init), .seed(seed), .o(wb));
-    hsv_lfsr113 #(.SALT(SALT ^ 32'hCBBB9D5D)) u_c (.clk(clk), .init(init), .seed(seed), .o(wc));
+    hsv_lfsr113 #(.SALT(SALT ^ 32'h1F83D9AB)) u_a (.clk(clk), .init(init[1:0]), .seed(seed), .o(wa));
+    hsv_taus88  #(.SALT(SALT ^ 32'h5BE0CD19)) u_b (.clk(clk), .init(init[3:2]), .seed(seed), .o(wb));
+    hsv_lfsr113 #(.SALT(SALT ^ 32'hCBBB9D5D)) u_c (.clk(clk), .init(init[5:4]), .seed(seed), .o(wc));
 
     // ---------------------------------------------------------------- leading zeros of {wa, wb}
     function [3:0] lzb;            // {nonzero, leading zeros} of a byte
@@ -139,7 +132,12 @@ module hsv_gauss #(
     reg         z2 = 1'b0;
     reg  [5:0]  e3 = 6'd0;
     reg  [17:0] x1 = 18'd0, x2 = 18'd0, x3 = 18'd0;   // {angle[10:0], m[6:0]} alongside
-    reg  [10:0] ang_c = 11'd0, ang_s = 11'd0;
+    // table addresses: a register behind the logic and one at the block RAM
+    reg  [12:0] fa0 = 13'd0;
+    reg  [10:0] ac0 = 11'd0, as0 = 11'd0;
+    (* dont_touch = "true" *) reg [12:0] fa1 = 13'd0;
+    (* dont_touch = "true" *) reg [10:0] ang_c = 11'd0, ang_s = 11'd0;
+    assign f_addr = fa1;
     integer i;
     reg [2:0] first;
     reg       any;
@@ -154,9 +152,10 @@ module hsv_gauss #(
         x2 <= x1;
         e3 <= z2 ? 6'd63 : {hi2, l2[3*hi2 +: 3]};
         x3 <= x2;
-        f_addr <= {e3, x3[6:0]};
-        ang_c  <= x3[17:7];
-        ang_s  <= x3[17:7] - 11'd512;
+        fa0 <= {e3, x3[6:0]};
+        ac0 <= x3[17:7];
+        as0 <= x3[17:7] - 11'd512;
+        fa1 <= fa0; ang_c <= ac0; ang_s <= as0;
     end
 
     // ---------------------------------------------------------------- cosine table

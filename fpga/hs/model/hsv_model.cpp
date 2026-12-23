@@ -289,7 +289,7 @@ static void usage() {
         "hsv_model ber  <rate 0..4> <qmode 1|3|4> <gain> <L> <ebn0 from> <to> <step> <max bits> <max errs> [threads] [W]\n"
         "hsv_model gen  <outprefix> <lanes> <steps> <rate> <qmode> <gain> <L> <ebn0> <seed>\n"
         "hsv_model spread <steps> <seed>\n"
-        "hsv_model hw   <mem dir> <cores> <streams 1|2> <L> <rate> <qmode 0|1|2> <gain> <scale> <seed> <symbols> <noise offset, 22> [marks]\n"
+        "hsv_model hw   <mem dir> <cores> <streams 1|2> <L> <rate> <qmode 0|1|2> <gain> <scale> <seed> <symbols> <noise offset, 21> [marks]\n"
         "               gain/scale: register values (13 fraction bits). Prints cumulative counts per core.\n");
     exit(2);
 }
@@ -406,7 +406,7 @@ int main(int argc, char** argv) {
         int64_t gain = atoll(argv[8]), scale = atoll(argv[9]);
         uint32_t seed = (uint32_t)strtoull(argv[10], 0, 0);
         long nsym = atol(argv[11]);
-        int noff = argc > 12 ? atoi(argv[12]) : 22;
+        int noff = argc > 12 ? atoi(argv[12]) : 21;
         int64_t rnd = (qmode == 0) ? (1ll << 32) : 0;
         int64_t c_pos = rnd + (gain << 20), c_neg = rnd - (gain << 20);
         for (int core = 0; core < ncore; core++) {

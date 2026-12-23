@@ -45,7 +45,7 @@ if {$clk2 ne ""} {
 if {[info exists ::env(OOC_XDC)]} { read_xdc -unmanaged $::env(OOC_XDC) }   ;# unmanaged: loops allowed
 report_utilization -file synth_util.rpt
 
-opt_design
+opt_design -directive NoBramPowerOpt      ;# its enables end up in the critical paths
 place_design -directive $place_dir
 if {$physopt ne "none"} { phys_opt_design -directive $physopt }
 route_design -directive $route_dir

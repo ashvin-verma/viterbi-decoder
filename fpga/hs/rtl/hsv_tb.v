@@ -117,8 +117,26 @@ module hsv_tb #(
     wire          st1 = f_v1 &  bpar;
     wire [AW-1:0] ad0 = st0 ? nm1 : p0;
     wire [AW-1:0] ad1 = st1 ? nm1 : p1;
-    hsv_creg #(.C(C), .W(AW)) u_p0 (.clk(clk), .rst(rst), .en(r_ev), .d(ad0 - 1'b1), .q(p0));
-    hsv_creg #(.C(C), .W(AW)) u_p1 (.clk(clk), .rst(rst), .en(r_ev), .d(ad1 - 1'b1), .q(p1));
+    generate
+        if (C == 2) begin : g_p2
+            // as below, but with the choice in the first and the subtraction
+            // in the second clock of the loop
+            reg [AW-1:0] x0 = {AW{1'b0}}, x1 = {AW{1'b0}}, y0 = {AW{1'b0}}, y1 = {AW{1'b0}};
+            reg          xd = 1'b0;
+            always @(posedge clk) begin
+                x0 <= r_ev ? ad0 : p0;
+                x1 <= r_ev ? ad1 : p1;
+                xd <= r_ev;
+                y0 <= x0 - {{(AW-1){1'b0}}, xd};
+                y1 <= x1 - {{(AW-1){1'b0}}, xd};
+            end
+            assign p0 = y0;
+            assign p1 = y1;
+        end else begin : g_pn
+            hsv_creg #(.C(C), .W(AW)) u_p0 (.clk(clk), .rst(rst), .en(r_ev), .d(ad0 - 1'b1), .q(p0));
+            hsv_creg #(.C(C), .W(AW)) u_p1 (.clk(clk), .rst(rst), .en(r_ev), .d(ad1 - 1'b1), .q(p1));
+        end
+    endgenerate
 
     // per-step flags, for the clock in which the entry stands in front of the
     // first narrowing stage (the loop stage then handles the entry 5 steps older)

@@ -14,7 +14,7 @@ iverilog -g2012 -o $B/tb_ber_$ARCH.vvp -P tb_hsv_ber.NCORE=$NC -P tb_hsv_ber.ARC
 vvp -n $B/tb_ber_$ARCH.vvp +rate=$RATE +qmode=$QM +gain=$GAIN +scale=$SCALE +seed=$SEED +cycles=$CYC | grep "RTL core" > $B/ber_rtl.txt
 cat $B/ber_rtl.txt
 BITS=$(awk 'NR==1{print $7}' $B/ber_rtl.txt); CY=$(awk 'NR==1{print $5}' $B/ber_rtl.txt)
-$B/hsv_model hw . $NC $C 124 $RATE $QM $GAIN $SCALE $SEED $CY 22 $BITS -$((CY-7)) > $B/ber_model.txt
+$B/hsv_model hw . $NC $C 124 $RATE $QM $GAIN $SCALE $SEED $CY 21 $BITS -$((CY-7)) > $B/ber_model.txt
 cat $B/ber_model.txt
 python3 - $B/ber_rtl.txt $B/ber_model.txt <<'PY'
 import re, sys

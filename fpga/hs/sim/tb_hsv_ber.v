@@ -21,7 +21,7 @@ module tb_hsv_ber;
     endtask
     reg [31:0] rv;
     task rd(input [9:0] a);
-        begin @(posedge aclk); rd_addr <= a; @(posedge aclk); @(posedge aclk); rv = rd_data; end
+        begin @(posedge aclk); rd_addr <= a; repeat (3) @(posedge aclk); rv = rd_data; end
     endtask
     reg [63:0] v64;
     task rd64(input [9:0] a);
