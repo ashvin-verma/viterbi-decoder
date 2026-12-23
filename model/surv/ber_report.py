@@ -2,12 +2,14 @@
 """Eb/N0 at BER 1e-4 and 1e-5 from the raw campaign files, by log-linear
 interpolation between the two grid points that bracket the target, with the
 standard error that the block variance of the error counts gives.
-usage: ber_report.py <outdir> [rate ...]   -> prints markdown tables"""
+usage: ber_report.py <outdir[,outdir2...]> [rate ...]   -> prints markdown tables
+Several directories are merged (a supplementary run with other depths); BER_DEPTHS
+names the depths to print, the last one is the reference of the loss table."""
 import math, os, sys
 
-outdir = sys.argv[1]
+outdirs = sys.argv[1].split(",")
 rates = [int(x) for x in sys.argv[2:]] or [12, 23, 34, 56, 78]
-DEPTHS = [16, 20, 24, 28, 32, 40, 48, 64, 96, 128]
+DEPTHS = [int(x) for x in os.environ.get("BER_DEPTHS", "16,20,24,28,32,40,48,64,96,128").split(",")]
 TARGETS = [1e-4, 1e-5]
 NAME = {"h": "hard", "q1": "mag 0..1", "q2": "mag 0..2", "q3": "mag 0..3", "r8": "8-level", "q512": "unquantised"}
 ORDER = ["h", "q1", "q2", "q3", "r8", "q512"]
@@ -16,16 +18,17 @@ ORDER = ["h", "q1", "q2", "q3", "r8", "q512"]
 def load(r):
     pts = {}                      # (cfg, D) -> [(ebn0, ber, relse, err)]
     steps = {}
-    for g in ("soft", "hard"):
-        fn = os.path.join(outdir, "raw_%d_%s.txt" % (r, g))
-        if not os.path.exists(fn):
-            continue
-        for ln in open(fn):
-            f = ln.split()
-            if f and f[0] == "BER":
-                c = f[6].split(":")
-                steps[c[0]] = c[1] if len(c) > 1 else ""
-                pts.setdefault((c[0], int(f[8])), []).append((float(f[4]), float(f[14]), float(f[16]), float(f[12])))
+    for outdir in outdirs:
+        for g in ("soft", "hard"):
+            fn = os.path.join(outdir, "raw_%d_%s.txt" % (r, g))
+            if not os.path.exists(fn):
+                continue
+            for ln in open(fn):
+                f = ln.split()
+                if f and f[0] == "BER":
+                    c = f[6].split(":")
+                    steps[c[0]] = c[1] if len(c) > 1 else ""
+                    pts.setdefault((c[0], int(f[8])), []).append((float(f[4]), float(f[14]), float(f[16]), float(f[12])))
     for k in pts:
         pts[k].sort()
     return pts, steps
@@ -94,11 +97,11 @@ def main():
                     row.append("%+.2f" % (ref[0] - x[0]) if isinstance(x, tuple) else fmt(x))
                 print("| %s | " % NAME[c] + " | ".join(row) + " |")
         for tgt in TARGETS:
-            print("\nLoss against D=128 of the same input format at BER %.0e, in dB\n" % tgt)
+            print("\nLoss against D=%d of the same input format at BER %%.0e, in dB\n" % DEPTHS[-1] % tgt)
             print("| input | " + " | ".join("D=%d" % d for d in DEPTHS[:-1]) + " |")
             print("|---|" + "---|" * (len(DEPTHS) - 1))
             for c in ORDER:
-                inf = allres.get((r, c, 128, tgt))
+                inf = allres.get((r, c, DEPTHS[-1], tgt))
                 row = []
                 for d in DEPTHS[:-1]:
                     x = allres.get((r, c, d, tgt))
