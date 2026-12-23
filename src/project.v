@@ -298,7 +298,11 @@ module tt_um_ashvin_viterbi #(
     .par_shift   (tx_par_shift),
     .par_fresh   (tx_par_fresh),
     .par_tap     (tx_par_tap),
-    .par_top     (tx_par_top)
+    .par_top     (tx_par_top),
+    .par_upd     (),
+    .par_consume (),
+    .par_z       (),
+    .par_busy    (1'b0)
   );
 
   assign uo_out[0] = tx ? tx_in_ready    : mode ? unp_in_ready_o : dec_bit_valid_i;

@@ -15,6 +15,9 @@
 // Receive options are read from uio[7:4] on every clock while the receive path
 // is in reset (rst_n low or transmit mode, and two clocks more): uio[6:4] =
 // rate code, uio[7] = C2 inverted. The host holds them until ready rises.
+// Rate code 7 is the self-test (vit_bist): the chip feeds its own decoder, the
+// host only gives the pace (ui_in[0]) and, if it likes, errors (ui_in[2:1])
+// and doubts; uo_out[5] = pass, uo_out[3] = fail, uo_out[4] = mismatch.
 module tt_um_ashvin_viterbi2 #(
     parameter K = 7,
     parameter Q = 4,                 // decision depth = (Q + 1) * (K - 1) symbols
@@ -30,7 +33,6 @@ module tt_um_ashvin_viterbi2 #(
     input  wire       clk,
     input  wire       rst_n
 );
-  wire mode  = ui_in[7];
   wire tx    = ui_in[6];
   wire rst_i = ~rst_n;
 
@@ -44,6 +46,17 @@ module tt_um_ashvin_viterbi2 #(
   end
   wire rx_hold = rx_hold_q[1];
 
+  // Transmit mode as the path-metric memory sees it, a clock after the pin, so
+  // that no path leads from the pin into the address decoders. The transmitter
+  // leaves reset on that same clock edge and first touches the memory in the
+  // cycle after it; back in receive mode the decoder is held for two clocks,
+  // so it starts after the memory has returned. A write pulse left over from
+  // the other side can land in the first cycle after either change: the
+  // decoder's first sweep and the first byte of a frame both write every word
+  // without reading it.
+  reg tx_q;
+  always @(posedge clk) tx_q <= tx;
+
   // Receive options, taken while the receive path is held.
   reg [2:0] rx_rate;
   reg       rx_g2inv;
@@ -53,6 +66,9 @@ module tt_um_ashvin_viterbi2 #(
       rx_g2inv <= uio_in[7];
     end
   end
+
+  wire bist = (rx_rate == 3'd7);
+  wire mode = ui_in[7] & ~bist;
 
   // ---- decoder core ----
   wire       core_valid, core_ready, dec_valid, dec_bit, sym_done;
@@ -74,7 +90,7 @@ module tt_um_ashvin_viterbi2 #(
     .force_state0(ui_in[3] & ~tx),
     .dec_bit_valid(dec_valid), .dec_bit(dec_bit),
     .sym_cost(sym_cost), .sym_done(sym_done),
-    .lend(tx), .lend_cnt(par_cnt[K-3:0]), .lend_run(par_run), .lend_wr(par_wr), .lend_rd(par_rd)
+    .lend(tx_q), .lend_cnt(par_cnt[K-3:0]), .lend_run(par_run), .lend_wr(par_wr), .lend_rd(par_rd)
   );
 
   // Metric growth of the symbol before, held for a symbol time.
@@ -100,7 +116,15 @@ module tt_um_ashvin_viterbi2 #(
   );
 
   // ---- symbol source and depuncturer ----
-  wire [1:0] raw_sym   = mode ? unp_sym : ui_in[2:1];
+  wire [1:0] bist_sym;
+  wire       bist_err, bist_fail, bist_pass;
+  vit_bist #(.K(K), .G0_OCT(G0_OCT), .G1_OCT(G1_OCT)) u_bist (
+    .clk(clk), .rst(rx_hold | ~bist), .take(core_valid & core_ready), .flip(ui_in[2:1]),
+    .sym(bist_sym), .dec_valid(dec_valid), .dec_bit(dec_bit),
+    .err(bist_err), .fail(bist_fail), .pass(bist_pass)
+  );
+
+  wire [1:0] raw_sym   = bist ? bist_sym : mode ? unp_sym : ui_in[2:1];
   wire [3:0] raw_doubt = mode ? 4'd0    : uio_in[3:0];
   assign core_valid    = tx ? 1'b0 : mode ? unp_sym_valid : ui_in[0];
   vit_depunc #(.DW(2)) u_dep (
@@ -146,9 +170,9 @@ module tt_um_ashvin_viterbi2 #(
   assign uo_out[0]   = tx ? tx_in_ready   : mode ? byte_rdy      : dec_valid;
   assign uo_out[1]   = tx ? tx_out_valid  : mode ? pck_out_valid : dec_bit;
   assign uo_out[2]   = tx ? tx_out_sym[0] : rdy_o;
-  assign uo_out[3]   = tx ? tx_out_sym[1] : mode ? busy          : 1'b0;
-  assign uo_out[4]   = tx ? tx_out_first  : mode ? pck_out_valid : 1'b0;
-  assign uo_out[5]   = tx ? tx_out_single : 1'b0;
+  assign uo_out[3]   = tx ? tx_out_sym[1] : mode ? busy          : bist_fail;
+  assign uo_out[4]   = tx ? tx_out_first  : mode ? pck_out_valid : bist_err;
+  assign uo_out[5]   = tx ? tx_out_single : bist_pass;
   assign uo_out[7:6] = tx ? 2'b00         : cost_q;
 
   wire read_en   = mode & ~tx & ui_in[5];

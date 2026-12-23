@@ -8,6 +8,18 @@
   "LINTER_INCLUDE_PDK_MODELS": 1,
   "CLOCK_PORT": "clk",
 
+  "//": "project_v2.sdc = LibreLane's base.sdc + the write timing of the latch words (see the file).",
+  "PNR_SDC_FILE": "dir::project_v2.sdc",
+  "SIGNOFF_SDC_FILE": "dir::project_v2.sdc",
+
+  "//": "Repair at the slow corner: the first run (51318447659) was repaired at typical and signed",
+  "//": "off with 665 slow edges at ss_100C_1v60, most on the 64 decision bits that go to every",
+  "//": "survivor row. Slow and fast libraries for the resizer, so that hold is fixed where it is worst.",
+  "DEFAULT_CORNER": "max_ss_100C_1v60",
+  "RSZ_CORNERS": ["max_ss_100C_1v60", "nom_ss_100C_1v60", "min_ss_100C_1v60",
+                  "max_ff_n40C_1v95", "nom_ff_n40C_1v95", "min_ff_n40C_1v95"],
+  "SETUP_VIOLATION_CORNERS": ["*"],
+
   "//": "LibreLane 3 picks delay cells as fanout buffers; keep them out of repair.",
   "EXTRA_EXCLUDED_CELLS": ["sky130_fd_sc_hd__clkdlybuf4s*", "sky130_fd_sc_hd__dlymetal6s*"],
 
