@@ -3,7 +3,7 @@
 cd "$(dirname "$0")" || exit 1
 source /mnt/c/Users/ashvi/Documents/viterbi-decoder/.venv/bin/activate
 W=/tmp/ip_tb_top; mkdir -p $W; S=../../src
-F="tb_top.v $S/project_v2.v $S/vit_depunc.v $S/sym_unpacker_4x.v $S/bit_packer_8x.v $S/ccsds_tx.v $S/vit_tech.v $S/pm_mem.v $S/acs_bfly.v $S/surv_mem.v $S/viterbi_core_ip.v"
+F="tb_top.v $S/project_v2.v $S/vit_bist.v $S/rs_par_mem.v $S/vit_depunc.v $S/sym_unpacker_4x.v $S/bit_packer_8x.v $S/ccsds_tx.v $S/vit_tech.v $S/pm_mem.v $S/acs_bfly.v $S/surv_mem.v $S/viterbi_core_ip.v"
 fail=0
 one() { # rate mode N gaps
   local tag=r$1_$2

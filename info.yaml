@@ -24,6 +24,7 @@ project:
     - "acs_bfly.v"
     - "surv_mem.v"
     - "vit_depunc.v"
+    - "vit_bist.v"
     - "rs_par_mem.v"
     - "sym_unpacker_4x.v"
     - "bit_packer_8x.v"

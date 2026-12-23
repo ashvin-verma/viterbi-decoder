@@ -15,6 +15,9 @@
 // Receive options are read from uio[7:4] on every clock while the receive path
 // is in reset (rst_n low or transmit mode, and two clocks more): uio[6:4] =
 // rate code, uio[7] = C2 inverted. The host holds them until ready rises.
+// Rate code 7 is the self-test (vit_bist): the chip feeds its own decoder, the
+// host only gives the pace (ui_in[0]) and, if it likes, errors (ui_in[2:1])
+// and doubts; uo_out[5] = pass, uo_out[3] = fail, uo_out[4] = mismatch.
 module tt_um_ashvin_viterbi2 #(
     parameter K = 7,
     parameter Q = 4,                 // decision depth = (Q + 1) * (K - 1) symbols
@@ -30,7 +33,6 @@ module tt_um_ashvin_viterbi2 #(
     input  wire       clk,
     input  wire       rst_n
 );
-  wire mode  = ui_in[7];
   wire tx    = ui_in[6];
   wire rst_i = ~rst_n;
 
@@ -53,6 +55,9 @@ module tt_um_ashvin_viterbi2 #(
       rx_g2inv <= uio_in[7];
     end
   end
+
+  wire bist = (rx_rate == 3'd7);
+  wire mode = ui_in[7] & ~bist;
 
   // ---- decoder core ----
   wire       core_valid, core_ready, dec_valid, dec_bit, sym_done;
@@ -100,7 +105,15 @@ module tt_um_ashvin_viterbi2 #(
   );
 
   // ---- symbol source and depuncturer ----
-  wire [1:0] raw_sym   = mode ? unp_sym : ui_in[2:1];
+  wire [1:0] bist_sym;
+  wire       bist_err, bist_fail, bist_pass;
+  vit_bist #(.K(K), .G0_OCT(G0_OCT), .G1_OCT(G1_OCT)) u_bist (
+    .clk(clk), .rst(rx_hold | ~bist), .take(core_valid & core_ready), .flip(ui_in[2:1]),
+    .sym(bist_sym), .dec_valid(dec_valid), .dec_bit(dec_bit),
+    .err(bist_err), .fail(bist_fail), .pass(bist_pass)
+  );
+
+  wire [1:0] raw_sym   = bist ? bist_sym : mode ? unp_sym : ui_in[2:1];
   wire [3:0] raw_doubt = mode ? 4'd0    : uio_in[3:0];
   assign core_valid    = tx ? 1'b0 : mode ? unp_sym_valid : ui_in[0];
   vit_depunc #(.DW(2)) u_dep (
@@ -146,9 +159,9 @@ module tt_um_ashvin_viterbi2 #(
   assign uo_out[0]   = tx ? tx_in_ready   : mode ? byte_rdy      : dec_valid;
   assign uo_out[1]   = tx ? tx_out_valid  : mode ? pck_out_valid : dec_bit;
   assign uo_out[2]   = tx ? tx_out_sym[0] : rdy_o;
-  assign uo_out[3]   = tx ? tx_out_sym[1] : mode ? busy          : 1'b0;
-  assign uo_out[4]   = tx ? tx_out_first  : mode ? pck_out_valid : 1'b0;
-  assign uo_out[5]   = tx ? tx_out_single : 1'b0;
+  assign uo_out[3]   = tx ? tx_out_sym[1] : mode ? busy          : bist_fail;
+  assign uo_out[4]   = tx ? tx_out_first  : mode ? pck_out_valid : bist_err;
+  assign uo_out[5]   = tx ? tx_out_single : bist_pass;
   assign uo_out[7:6] = tx ? 2'b00         : cost_q;
 
   wire read_en   = mode & ~tx & ui_in[5];
