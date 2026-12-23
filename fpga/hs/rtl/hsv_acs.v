@@ -36,8 +36,8 @@
 // are fully independent. clr clears the metrics of the stream in that clock
 // (equal metrics: start state unknown).
 //
-// Timing: costs/en at clock t  ->  bm registers t+1  ->  candidates t+2  ->
-// dec/dec_valid at t+4 (all ARCH).
+// Timing: costs/en at clock t  ->  bm registers t+3  ->  candidates t+4  ->
+// dec/dec_valid at t+6 (all ARCH).
 // =============================================================================
 `default_nettype none
 
@@ -74,17 +74,33 @@ module hsv_acs #(
     wire [3:0] bm_n2 = {1'b0, k0b} + {1'b0, k1a};
     wire [3:0] bm_n3 = {1'b0, k0b} + {1'b0, k1b};
 
+    // The sums are registered once, then fanned out over two more register
+    // stages (4 copies, then one per group of states / per state): the copies
+    // sit all over the array and the wires to them need a clock of their own.
+    reg [15:0] bm_c = 16'd0;
+    reg        en_c = 1'b0, clr_c = 1'b0;
+    (* keep = "true" *) reg [15:0] bm_q [0:3];
+    (* keep = "true" *) reg [3:0]  en_q = 4'd0, clr_q = 4'd0;
     (* keep = "true" *) reg [15:0] bm_r [0:NG-1];
     (* keep = "true" *) reg [63:0] en_r  = 64'd0;     // one per state
     (* keep = "true" *) reg [NG-1:0] clr_r = {NG{1'b0}};
     reg en_v = 1'b0;
     integer gi;
-    initial for (gi = 0; gi < NG; gi = gi + 1) bm_r[gi] = 16'd0;
+    initial begin
+        for (gi = 0; gi < NG; gi = gi + 1) bm_r[gi] = 16'd0;
+        for (gi = 0; gi < 4; gi = gi + 1)  bm_q[gi] = 16'd0;
+    end
     always @(posedge clk) begin
-        for (gi = 0; gi < NG; gi = gi + 1) bm_r[gi] <= {bm_n3, bm_n2, bm_n1, bm_n0};
-        en_r  <= {64{en}};
-        clr_r <= {NG{clr}};
-        en_v  <= en & ~clr;
+        bm_c  <= {bm_n3, bm_n2, bm_n1, bm_n0};
+        en_c  <= en & ~clr;
+        clr_c <= clr;
+        for (gi = 0; gi < 4; gi = gi + 1) bm_q[gi] <= bm_c;
+        en_q  <= {4{en_c}};
+        clr_q <= {4{clr_c}};
+        for (gi = 0; gi < NG; gi = gi + 1) bm_r[gi] <= bm_q[gi / 4];
+        for (gi = 0; gi < 64; gi = gi + 1) en_r[gi] <= en_q[gi / 16];
+        for (gi = 0; gi < NG; gi = gi + 1) clr_r[gi] <= clr_q[gi / 4];
+        en_v  <= en_q[0];
     end
 
     // ---------------------------------------------------------------- candidates

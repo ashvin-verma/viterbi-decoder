@@ -54,7 +54,11 @@ module hsv_sdpram #(
     parameter AW    = 10,
     parameter DW    = 64,
     parameter OREG  = 1,
-    parameter STYLE = "block"
+    parameter STYLE = "block",
+    // "no": the user never reads the address it writes in the same clock. A
+    // block RAM can then run in its fast (write-first) mode, 388 MHz instead
+    // of 340 MHz at -1. "auto": such a read returns the old data.
+    parameter RWCOLL = "auto"
 ) (
     input  wire          clk,
     input  wire          we,
@@ -63,7 +67,7 @@ module hsv_sdpram #(
     input  wire [AW-1:0] ra,
     output wire [DW-1:0] rd
 );
-    (* ram_style = STYLE *) reg [DW-1:0] mem [0:(1<<AW)-1];
+    (* ram_style = STYLE, rw_addr_collision = RWCOLL *) reg [DW-1:0] mem [0:(1<<AW)-1];
     reg [DW-1:0] q0 = {DW{1'b0}}, q1 = {DW{1'b0}};
     integer i;
     initial for (i = 0; i < (1 << AW); i = i + 1) mem[i] = {DW{1'b0}};

@@ -7,7 +7,7 @@ module tb_hsv_core;
     parameter L     = 124;
     parameter NSTEP = 20000;
     parameter GAP   = 1;          // 0: every slot valid, 1: random, 2: bursts
-    parameter LAT   = 20;
+    parameter LAT   = 22;
     parameter SEED  = 1;
     localparam C = (ARCH == 2) ? 2 : 1;
 

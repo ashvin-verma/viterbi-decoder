@@ -127,9 +127,9 @@ module hsv_tb #(
         ra1 <= (ad1_x << CB) | ph_x;
     end
     wire [63:0] rd0, rd1;
-    hsv_sdpram #(.AW(AWT), .DW(64), .OREG(1), .STYLE("block")) u_ram0
+    hsv_sdpram #(.AW(AWT), .DW(64), .OREG(1), .STYLE("block"), .RWCOLL("no")) u_ram0
         (.clk(clk), .we(w_v2a), .wa(w_a2a), .wd(w_d2a), .ra(ra0), .rd(rd0));
-    hsv_sdpram #(.AW(AWT), .DW(64), .OREG(1), .STYLE("block")) u_ram1
+    hsv_sdpram #(.AW(AWT), .DW(64), .OREG(1), .STYLE("block"), .RWCOLL("no")) u_ram1
         (.clk(clk), .we(w_v2b), .wa(w_a2b), .wd(w_d2b), .ra(ra1), .rd(rd1));
     reg [63:0] e0 = 64'd0, e1 = 64'd0;
     always @(posedge clk) begin e0 <= rd0; e1 <= rd1; end
@@ -183,10 +183,10 @@ module hsv_tb #(
         l_wa   <= wa_n;
         l_ra   <= ra_n;
     end
-    hsv_sdpram #(.AW(LAW), .DW(1), .OREG(1), .STYLE(LIFO_STYLE)) u_lifo
+    hsv_sdpram #(.AW(LAW), .DW(1), .OREG(1), .STYLE(LIFO_STYLE), .RWCOLL("no")) u_lifo
         (.clk(clk), .we(l_we), .wa(l_wa), .wd(l_wd), .ra(l_ra), .rd(l_rd));
 
-    // out_valid 14 clocks after in_valid (20 after the input of hsv_core, which
+    // out_valid 14 clocks after in_valid (22 after the input of hsv_core, which
     // keeps a stream in its own slot for C = 1, 2, 4)
     reg [3:0] vo = 4'd0;
     reg       ob = 1'b0;

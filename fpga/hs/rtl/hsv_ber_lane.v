@@ -83,7 +83,7 @@ module hsv_ber_lane #(
 );
     localparam C = (ARCH == 2) ? 2 : 1;
     // clocks from a source bit to its decoded bit at the comparator
-    localparam LATC = C * (4 * L - 1) + 26;
+    localparam LATC = C * (4 * L - 1) + 28;
     localparam [31:0] SALT = 32'h9E3779B9 * (IDX + 1);
 
     (* keep = "true" *) reg rst_r = 1'b1, rst_c = 1'b1;
@@ -97,21 +97,30 @@ module hsv_ber_lane #(
     wire [5:0]  est;
     wire [2:0]  pph;
     wire [6:0]  ereg = {est, sb};
-    reg  [2:0]  plast;
-    reg  [1:0]  pkeep;             // {C1, C2} transmitted
-    always @* begin
-        pkeep = 2'b11; plast = 3'd0;
-        case (rate)
-            3'd1: begin plast = 3'd1; pkeep = (pph == 3'd0) ? 2'b11 : 2'b01; end
-            3'd2: begin plast = 3'd2;
-                case (pph) 3'd0: pkeep = 2'b11; 3'd1: pkeep = 2'b01; default: pkeep = 2'b10; endcase end
-            3'd3: begin plast = 3'd4;
-                case (pph) 3'd0: pkeep = 2'b11; 3'd1, 3'd3: pkeep = 2'b01; default: pkeep = 2'b10; endcase end
-            3'd4: begin plast = 3'd6;
-                case (pph) 3'd0: pkeep = 2'b11; 3'd4, 3'd6: pkeep = 2'b10; default: pkeep = 2'b01; endcase end
-            default: ;
-        endcase
-    end
+    // {last phase, keep C1, keep C2} of the puncture pattern
+    function [4:0] punc;
+        input [2:0] r;
+        input [2:0] ph;
+        reg [2:0] last;
+        reg [1:0] keep;
+        begin
+            keep = 2'b11; last = 3'd0;
+            case (r)
+                3'd1: begin last = 3'd1; keep = (ph == 3'd0) ? 2'b11 : 2'b01; end
+                3'd2: begin last = 3'd2;
+                    case (ph) 3'd0: keep = 2'b11; 3'd1: keep = 2'b01; default: keep = 2'b10; endcase end
+                3'd3: begin last = 3'd4;
+                    case (ph) 3'd0: keep = 2'b11; 3'd1, 3'd3: keep = 2'b01; default: keep = 2'b10; endcase end
+                3'd4: begin last = 3'd6;
+                    case (ph) 3'd0: keep = 2'b11; 3'd4, 3'd6: keep = 2'b10; default: keep = 2'b01; endcase end
+                default: ;
+            endcase
+            punc = {last, keep};
+        end
+    endfunction
+    wire [2:0] plast;
+    wire [1:0] pkeep;              // {C1, C2} transmitted
+    assign {plast, pkeep} = punc(rate, pph);
     hsv_creg #(.C(C), .W(6)) u_est (.clk(clk), .rst(rst_r), .en(run_r), .d(ereg[5:0]), .q(est));
     hsv_creg #(.C(C), .W(3)) u_pph (.clk(clk), .rst(rst_r), .en(run_r),
                                     .d((pph == plast) ? 3'd0 : pph + 3'd1), .q(pph));

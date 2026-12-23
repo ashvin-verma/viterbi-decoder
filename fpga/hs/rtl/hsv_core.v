@@ -19,7 +19,7 @@
 // use any constant mag.
 //
 // A stream may skip any of its clocks (in_valid low): its whole state holds.
-// Output: out_valid/out_bit exactly 20 clocks after the in_valid that caused
+// Output: out_valid/out_bit exactly 22 clocks after the in_valid that caused
 // it, i.e. in the same slot. The bit belongs to the step 4L-1 steps earlier in
 // that stream; the first 4L-1 steps of a stream after reset give no output.
 //
