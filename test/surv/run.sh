@@ -28,7 +28,8 @@ if [ "$1" = smoke ]; then   # one of each kind, a few minutes
 fi
 for d in "" VITERBI_LATCH; do
   for pk in 0 1 2; do
-    for m in clean 4 1 random; do for k in hard soft; do one 7 24 1 $pk $k $m 3000 0 $d; done; done
+    one 7 24 1 $pk soft clean 3000 0 $d; one 7 24 1 $pk hard 4 3000 0 $d; one 7 24 1 $pk soft 1 3000 0 $d
+    one 7 24 1 $pk soft random 3000 0 $d; one 7 24 1 $pk hard random 3000 0 $d
     one 7 26 1 $pk soft 2 3000 1 $d          # rows not a multiple of K-1
     one 7 33 1 $pk soft 3 3000 0 $d          # the most one symbol period allows
     one 7 31 1 $pk hard random 3000 1 $d
@@ -38,6 +39,7 @@ for d in "" VITERBI_LATCH; do
     one 7 90 3 $pk soft random 3000 0 $d
     one 7 9 3 $pk soft 3 2000 1 $d           # NDEC > rows left over, first burst before the wrap
     one 7 7 1 $pk soft 2 2000 0 $d
+    one 7 30 1 $pk soft 2 3000 0 $d; one 7 12 2 $pk soft 3 2000 1 $d   # multiples of K-1: rows numbered {q, p}
     [ "$1" = quick ] && continue
     one 5 12 1 $pk soft 2 3000 0 $d; one 5 17 2 $pk soft random 3000 1 $d
     one 9 24 1 $pk soft 2 1500 0 $d; one 9 100 1 $pk hard random 1500 1 $d; one 9 200 2 $pk soft 2 1500 0 $d

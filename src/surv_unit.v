@@ -6,8 +6,10 @@
 //
 //   decision depth  D = ROWS + M - 2 * (NDEC - 1)
 //
-// for any ROWS >= M + NDEC (the rows need not be a multiple of M: the row
-// number and the address rotation are two counters here).
+// for any ROWS >= M + NDEC. The rows need not be a multiple of M: the row
+// number is then a counter of its own. If they are, the rows are numbered
+// {q, p} with p the core's rotation counter, as in surv_mem, which saves the
+// low digit's flops and decoders (0.9k um2 on GF180).
 //
 // Addresses and decisions are the core's (see viterbi_core_ip, pm_mem,
 // acs_bfly): a state lives at its address rotated by the symbol number, a
@@ -110,6 +112,13 @@ module surv_unit #(
   localparam int LEN = ROWS - NDEC + 1;          // rows read by a burst
   localparam int T0  = ROWS + M - NDEC;          // symbol of the first burst
   localparam int KW  = (NDEC > 1) ? $clog2(NDEC) : 1;
+  // row number = hi * NL + lo
+  localparam bit DIG = (ROWS % M == 0);          // lo is the rotation
+  localparam int NL  = DIG ? M : 8;
+  localparam int LW  = $clog2(NL);
+  localparam int NH  = (ROWS + NL - 1) / NL;
+  localparam int HW  = (NH > 1) ? $clog2(NH) : 1;
+  localparam int R0  = T0 % ROWS;                // row of the first burst
 
   generate
     if (NDEC < 1 || ROWS < M + NDEC) begin : g_bad
@@ -117,17 +126,63 @@ module surv_unit #(
     end
   endgenerate
 
-  // ---- row pointer: the row written in COMMIT; moves on at its end ----
-  // A value that is no row (after an upset) is left by the next step.
-  reg  [RW-1:0] r;
-  wire          r_last = (r >= RW'(ROWS - 1));
-  always_ff @(posedge clk or posedge rst) begin
-    if (rst)         r <= '0;
-    else if (commit) r <= r_last ? '0 : r + 1'b1;
-  end
+  // ---- row pointers ----
+  // w: the row written in COMMIT, moves on at its end. t: the row the
+  // traceback reads. A value that is no row (after an upset) is left by the
+  // next step.
+  wire              load;
+  reg  [PW-1:0]     tb_p;
+  wire [LW-1:0]     w_lo, t_lo;
+  wire [HW-1:0]     w_hi, t_hi;
+  wire              r_last;                      // w is the last row
+  wire              r_first;                     // w is the row of the first burst
+  wire              t_at_w;                      // t = w
+  generate
+    if (DIG) begin : g_dig
+      reg  [HW-1:0] q, tb_q;
+      wire          p_last = (p >= PW'(M - 1));
+      wire          q_last = (q >= HW'(NH - 1));
+      always_ff @(posedge clk or posedge rst) begin
+        if (rst)                  q <= '0;
+        else if (commit & p_last) q <= q_last ? '0 : q + 1'b1;
+      end
+      always_ff @(posedge clk) begin
+        if (load)              tb_q <= q;
+        else if (tb_p == '0)   tb_q <= (tb_q == '0) ? HW'(NH - 1) : tb_q - 1'b1;
+      end
+      assign w_lo    = p;
+      assign w_hi    = q;
+      assign t_lo    = tb_p;
+      assign t_hi    = tb_q;
+      assign r_last  = p_last & q_last;
+      assign r_first = (p == PW'(R0 % M)) & (q == HW'(R0 / M));
+      assign t_at_w  = (tb_p == p) & (tb_q == q);
+    end else begin : g_bin
+      reg  [RW-1:0] r, tb_r;
+      assign r_last = (r >= RW'(ROWS - 1));
+      always_ff @(posedge clk or posedge rst) begin
+        if (rst)         r <= '0;
+        else if (commit) r <= r_last ? '0 : r + 1'b1;
+      end
+      always_ff @(posedge clk) begin
+        if (load) tb_r <= r;
+        else      tb_r <= (tb_r == '0) ? RW'(ROWS - 1) : tb_r - 1'b1;
+      end
+      assign w_lo = r[LW-1:0];
+      assign t_lo = tb_r[LW-1:0];
+      if (RW > LW) begin : g_hi
+        assign w_hi = r[RW-1:LW];
+        assign t_hi = tb_r[RW-1:LW];
+      end else begin : g_nohi
+        assign w_hi = '0;
+        assign t_hi = '0;
+      end
+      assign r_first = (r == RW'(R0));
+      assign t_at_w  = (tb_r == r);
+    end
+  endgenerate
 
   // ---- which symbols start a burst ----
-  wire load;
   generate
     if (NDEC > 1) begin : g_phase
       reg [KW-1:0] k;
@@ -145,7 +200,7 @@ module surv_unit #(
   // (the first that reads only rows written since reset and whose oldest bit
   // is information bit 0)
   reg  wrapped, warm;
-  wire warm_hit = (T0 >= ROWS) ? (wrapped & (r == RW'(T0 % ROWS))) : (r == RW'(T0 % ROWS));
+  wire warm_hit = (T0 >= ROWS) ? (wrapped & r_first) : r_first;
   wire warm_nx  = warm | warm_hit;
   always_ff @(posedge clk or posedge rst) begin
     if (rst) begin
@@ -232,16 +287,15 @@ module surv_unit #(
   endgenerate
 
   // ---- rows ----
-  reg  [RW-1:0] tb_r;
   wire [W-1:0]  row_r;
-  surv_array #(.ROWS(ROWS), .W(W)) u_rows (
-    .clk(clk), .wr_en(drain), .wr_row(r), .d(row_w), .rd_row(tb_r), .q(row_r)
+  surv_array #(.ROWS(ROWS), .W(W), .NL(NL)) u_rows (
+    .clk(clk), .wr_en(drain), .wr_lo(w_lo), .wr_hi(w_hi), .d(row_w),
+    .rd_lo(t_lo), .rd_hi(t_hi), .q(row_r)
   );
 
   // ---- traceback ----
   reg           tb_busy;
   reg  [M-1:0]  tb_a;
-  reg  [PW-1:0] tb_p;
   reg           force_q;
   wire [M-1:0]  tb_poh = M'(1) << tb_p;
   wire [M-1:0]  tb_flip;
@@ -337,11 +391,9 @@ module surv_unit #(
     if (load) begin
       tb_a <= (force_state0 | force_q) ? '0 : best_a;
       tb_p <= p;
-      tb_r <= r;
     end else begin                         // runs on idly after the burst
       tb_a <= tb_nx;
       tb_p <= (tb_p == '0) ? PW'(M - 1) : tb_p - 1'b1;
-      tb_r <= (tb_r == '0) ? RW'(ROWS - 1) : tb_r - 1'b1;
     end
   end
 
@@ -367,7 +419,7 @@ module surv_unit #(
       assign dec_bit       = sh[0];
     end else begin : g_single
       reg out_v, out_b;
-      assign tb_end = (tb_r == r);         // r has moved on: this is the oldest row
+      assign tb_end = t_at_w;              // w has moved on: this is the oldest row
       always_ff @(posedge clk or posedge rst) begin
         if (rst) out_v <= 1'b0;
         else     out_v <= tb_busy & tb_end & ~load;
