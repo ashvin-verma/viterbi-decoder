@@ -21,7 +21,8 @@
 //
 // Clocks: clk, the decoder clock, and aclk, the register bus, which also is
 // the byte clock of the chain. A stream makes clk * rate / 16 bytes per
-// second, at most 21 M at 375 MHz, and aclk has to be faster than that.
+// second, at most 21 M at 375 MHz, and aclk has to be twice as fast as that:
+// the streams share one Reed-Solomon decoder.
 //
 // Register map: byte offsets, 32-bit words
 //   0x0000 CTRL   W   [0] start (reset, then run) [1] stop [2] snapshot of RAW, SYM
@@ -319,7 +320,7 @@ module hsv_rx_unit #(
     wire [1:0]  x_v, x_f, x_l, x_fail, cw_v, cw_f;
     wire [15:0] x_b;
     wire [9:0]  cw_n;
-    ccsds_rx #(.ARCH(2), .L(L), .RS(1)) u_rx (
+    ccsds_rx #(.ARCH(2), .L(L), .RS(1), .RS_SHARE(1)) u_rx (
         .clk(clk), .rst(f_rst), .bclk(aclk), .brst(b_rst),
         .cfg_rate(c_rate), .cfg_inv_c2(r_mode[3]), .cfg_auto(r_mode[4]), .cfg_thresh(r_thresh),
         .cfg_frame_bytes(r_frame), .cfg_tol(r_mode[9:8]), .cfg_derand(r_mode[5]), .cfg_rs(r_mode[6]),

@@ -31,3 +31,5 @@ pulse width of every clock.
 | run | lanes | clk_b target / Fmax | clk_r target / Fmax | LUT | FF | BRAM tiles | DSP | closes | note |
 |---|---|---|---|---|---|---|---|---|---|
 | full12_r1 | 12 | 333.3 / 326.6 | 333.3 / 324.9 | 40202 (75.6 %) | 70236 (66.0 %) | 112.5 (80.4 %) | 52 | no, by 0.08 ns | floorplan_full.tcl; critical: FIFO write enable, clock enable, counters |
+| full13_r2 | 13 | 333.3 / - | 333.3 / - | 43177 | 74951 | 122 | - | does not place | 120 slices short of 13300: LUTs with carry chains fill the slices |
+| full12_r3 | 12 | 333.3 / 307 | 333.3 / - | about 40200 | about 70300 | 112.5 | 52 | no | stopped after routing at -0.257 ns, before the last optimisation pass |

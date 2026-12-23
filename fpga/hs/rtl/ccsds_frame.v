@@ -283,7 +283,9 @@ endmodule
 // it is complete, while the next block goes to the other half. The input may
 // therefore not deliver a block faster than the output plays one out (true by
 // a wide margin behind the convolutional decoder), and bytes of an incomplete
-// block are dropped at the next first.
+// block are dropped at the next first. go = 0 puts the start of a block's
+// playback off (pend: one is waiting, busy: one is being played), for two
+// deinterleavers in front of one decoder; tie it to 1 otherwise.
 // -----------------------------------------------------------------------------
 module ccsds_ilv #(
     parameter DEINT = 1,
@@ -295,6 +297,9 @@ module ccsds_ilv #(
     input  wire       in_valid,
     input  wire       in_first,
     input  wire [7:0] in_byte,
+    input  wire       go,
+    output wire       pend,
+    output wire       busy,
     output reg        out_valid = 1'b0,
     output reg        out_first = 1'b0,
     output reg        out_last  = 1'b0,
@@ -335,7 +340,9 @@ module ccsds_ilv #(
     end
 
     // ---- read side
-    reg        ract = 1'b0, rpage = 1'b0;
+    reg        ract = 1'b0, rpage = 1'b0, wait_r = 1'b0;
+    assign     pend = start | wait_r;
+    assign     busy = ract;
     reg [2:0]  rcw = 3'd0;
     reg [7:0]  rpos = 8'd0;
     wire       r_cw_last  = (rcw == dm1);
@@ -344,8 +351,9 @@ module ccsds_ilv #(
     reg [2:0]  c1 = 3'd0;
     reg [7:0]  q = 8'd0;
     always @(posedge clk) begin
+        wait_r <= pend & ~go & ~rst;
         if (rst) ract <= 1'b0;
-        else if (start) begin
+        else if (pend & go) begin
             ract <= 1'b1; rpage <= rpage_n; rcw <= 3'd0; rpos <= 8'd0;
         end else if (ract) begin
             if (DEINT != 0) begin            // codeword after codeword

@@ -31,6 +31,7 @@
 //   s_errs  decoded bits that differ from the source
 //   s_raw   code bits whose sign the noise flipped (punctured ones included),
 //           two per clock: the measured raw error rate must be Q(gain/scale)
+//           (qmode 0: the mean of Q((gain +- 0.5)/scale), its sign changes at -0.5)
 //   s_bits  decoded bits compared
 // =============================================================================
 `default_nettype none

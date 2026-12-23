@@ -10,8 +10,8 @@
 //     A[s] = M[p0] + bm(p0 -> s),   B[s] = M[p1] + bm(p1 -> s)
 // so that the selected metric M[s] = min(A[s], B[s]) needs no storage and the
 // select merges into the LUT in front of the next add (one LUT per bit, the
-// carry chain behind it). Three LUTs per metric bit and state: compare, add,
-// add.
+// carry chain behind it). 21 LUTs per state with 8-bit metrics: compare 5
+// (hsv_less8), two adds of 8.
 //
 // Metrics are W bits and wrap. For this code and branch costs of at most MAG
 // per code bit, two candidates that are compared never differ by more than
@@ -40,6 +40,47 @@
 // dec/dec_valid at t+6 (all ARCH).
 // =============================================================================
 `default_nettype none
+
+// less = sign of (b - a) mod 256. Only the borrow is wanted, not the
+// difference, so a LUT takes two bits of each operand: 5 LUTs instead of the 8
+// of a subtractor, with one carry stage per LUT and so a shorter chain.
+// Synthesis does not find that by itself, hence the primitives; simulation
+// sees the subtraction (sim/tb_less8.v compares the two for all operands).
+module hsv_less8 (
+    input  wire [7:0] a,
+    input  wire [7:0] b,
+    output wire       less
+);
+`ifdef SYNTHESIS
+    // O5: a borrow is made in this pair of bits; O6: the pairs are equal, so
+    // the borrow from below goes on
+    function [63:0] pair_init;
+        input dummy;
+        integer i;
+        reg al, bl, ah, bh;
+        begin
+            for (i = 0; i < 32; i = i + 1) begin
+                {bh, ah, bl, al} = i[3:0];
+                pair_init[i]      = (ah & ~bh) | ((ah == bh) & al & ~bl);
+                pair_init[32 + i] = (ah == bh) & (al == bl);
+            end
+        end
+    endfunction
+    localparam [63:0] PAIR = pair_init(1'b0);
+    wire [3:0] p, g, c, nc0;
+    wire [3:0] o1, c1;
+    LUT6_2 #(.INIT(PAIR)) u_l0 (.O6(p[0]), .O5(g[0]), .I0(a[0]), .I1(b[0]), .I2(1'b0), .I3(1'b0), .I4(1'b0), .I5(1'b1));
+    LUT6_2 #(.INIT(PAIR)) u_l1 (.O6(p[1]), .O5(g[1]), .I0(a[1]), .I1(b[1]), .I2(a[2]), .I3(b[2]), .I4(1'b0), .I5(1'b1));
+    LUT6_2 #(.INIT(PAIR)) u_l2 (.O6(p[2]), .O5(g[2]), .I0(a[3]), .I1(b[3]), .I2(a[4]), .I3(b[4]), .I4(1'b0), .I5(1'b1));
+    LUT6_2 #(.INIT(PAIR)) u_l3 (.O6(p[3]), .O5(g[3]), .I0(a[5]), .I1(b[5]), .I2(a[6]), .I3(b[6]), .I4(1'b0), .I5(1'b1));
+    CARRY4 u_c0 (.CO(c), .O(nc0), .CI(1'b0), .CYINIT(1'b0), .DI(g), .S(p));
+    CARRY4 u_c1 (.CO(c1), .O(o1), .CI(c[3]), .CYINIT(1'b0), .DI(4'b0000), .S({3'b000, a[7] ^ b[7]}));
+    assign less = o1[0];
+`else
+    wire [7:0] diff = b - a;
+    assign less = diff[7];
+`endif
+endmodule
 
 module hsv_acs #(
     parameter ARCH = 2,
@@ -112,8 +153,12 @@ module hsv_acs #(
     genvar s;
     generate
         for (s = 0; s < 64; s = s + 1) begin : g_cmp
-            wire [W-1:0] diff = b1[W*s +: W] - a1[W*s +: W];
-            assign d[s] = diff[W-1];
+            if (W == 8) begin : g_w8
+                hsv_less8 u_less (.a(a1[W*s +: W]), .b(b1[W*s +: W]), .less(d[s]));
+            end else begin : g_w
+                wire [W-1:0] diff = b1[W*s +: W] - a1[W*s +: W];
+                assign d[s] = diff[W-1];
+            end
         end
     endgenerate
 

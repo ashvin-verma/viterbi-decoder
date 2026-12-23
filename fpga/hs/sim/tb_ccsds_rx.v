@@ -8,6 +8,7 @@
 `timescale 1ns/1ps
 module tb_ccsds_rx;
     parameter ARCH  = 2;
+    parameter SHARE = 0;           // one Reed-Solomon decoder for both streams
     parameter NSYM  = 400000;
     parameter NBYTE = 40000;
     parameter FLEN  = 223;         // data bytes per frame out
@@ -36,7 +37,7 @@ module tb_ccsds_rx;
     wire [1:0]  st_lock, st_inv, st_ovf, out_valid, out_first, out_last, out_fail, cw_valid, cw_fail;
     wire [15:0] out_byte;
     wire [9:0]  cw_nerr;
-    ccsds_rx #(.ARCH(ARCH)) dut (
+    ccsds_rx #(.ARCH(ARCH), .RS_SHARE(SHARE)) dut (
         .clk(clk), .rst(rst), .bclk(bclk), .brst(brst),
         .cfg_rate(cfg_rate), .cfg_inv_c2(cfg_rate == 3'd0), .cfg_auto(cfg_auto), .cfg_thresh(cfg_thresh),
         .cfg_frame_bytes(cfg_fb), .cfg_tol(2'd2), .cfg_derand(1'b1), .cfg_rs(cfg_rs),
@@ -143,7 +144,7 @@ module tb_ccsds_rx;
                      cws[s], cwfail[s], nerr[s], ovfs[s]);
             if (bad[s] != 0 || fails[s] != 0 || good[s] < 2 || fidx[s] != nf[s] || ovfs[s] != 0) ok = 0;
         end
-        $display("RESULT chain ARCH=%0d rate=%0d rs=%0d depth=%0d gap=%0d -> %s", ARCH, rate, rs, depth, gapm, ok ? "PASS" : "FAIL");
+        $display("RESULT chain ARCH=%0d share=%0d rate=%0d rs=%0d depth=%0d gap=%0d -> %s", ARCH, SHARE, rate, rs, depth, gapm, ok ? "PASS" : "FAIL");
         $finish;
     end
 endmodule

@@ -73,7 +73,8 @@ endmodule
 // Whole receive chain. clk decoder clock, bclk byte clock.
 module ooc_ccsds_rx #(
     parameter ARCH = 2,
-    parameter RS   = 1
+    parameter RS   = 1,
+    parameter RS_SHARE = 0
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -117,7 +118,7 @@ module ooc_ccsds_rx #(
     reg        r_rst = 1'b1, r_v = 1'b0, r_slip = 1'b0;
     reg [3:0]  r_sym = 4'd0;
     always @(posedge gclk) begin r_rst <= rst; r_v <= in_valid; r_sym <= in_sym; r_slip <= in_slip; end
-    ccsds_rx #(.ARCH(ARCH), .RS(RS)) u (
+    ccsds_rx #(.ARCH(ARCH), .RS(RS), .RS_SHARE(RS_SHARE)) u (
         .clk(gclk), .rst(r_rst), .bclk(gbclk), .brst(brst),
         .cfg_rate(cfg_rate), .cfg_inv_c2(cfg_inv_c2), .cfg_auto(cfg_auto), .cfg_thresh(cfg_thresh),
         .cfg_frame_bytes(cfg_frame_bytes), .cfg_tol(cfg_tol), .cfg_derand(cfg_derand), .cfg_rs(cfg_rs),

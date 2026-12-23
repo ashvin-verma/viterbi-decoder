@@ -41,7 +41,8 @@
 module ccsds_rx #(
     parameter ARCH = 2,
     parameter L    = 124,
-    parameter RS   = 1             // 0: build without Reed-Solomon decoder and interleavers
+    parameter RS   = 1,            // 0: build without Reed-Solomon decoder and interleavers
+    parameter RS_SHARE = 0         // ARCH 2: 1 = both streams use one Reed-Solomon decoder
 ) (
     input  wire        clk,
     input  wire        rst,
@@ -111,6 +112,44 @@ module ccsds_rx #(
         d_v <= dec_v & ~rst; d_b <= dec_b; d_s <= slot;
     end
 
+    // ------------------------------------------------------------ one Reed-Solomon decoder for two streams
+    // A deinterleaver plays a block (cfg_depth codewords) when the decoder's
+    // input is free. It has time for that until its other half is full: a
+    // block arrives at one byte in at least 2 bclk cycles, so two blocks can
+    // be played while one arrives (bclk > clk * rate / 8). The decoder keeps
+    // the order; who[] remembers whose the codewords inside are.
+    localparam SHARE = (RS != 0) && (RS_SHARE != 0) && (C == 2);
+    wire [1:0]  dq_pend, dq_busy, dq_v, dq_f;       // from the deinterleavers
+    wire [15:0] dq_b;
+    wire [1:0]  dq_go = (SHARE != 0) ? {dq_pend[1] & ~dq_pend[0], 1'b1} & {2{~|dq_busy}} : 2'b11;
+    wire        sh_v, sh_f, sh_l, sh_fail, sh_s;
+    wire [7:0]  sh_b;
+    wire [4:0]  sh_n;
+    generate
+        if (SHARE != 0) begin : g_shared
+            reg [7:0] who = 8'd0;
+            reg [2:0] wi = 3'd0, ri = 3'd0;
+            wire      in_f = |(dq_v & dq_f);
+            always @(posedge bclk) begin
+                if (brst | ~cfg_rs) begin
+                    wi <= 3'd0; ri <= 3'd0;
+                end else begin
+                    if (in_f) begin who[wi] <= dq_v[1]; wi <= wi + 3'd1; end
+                    if (sh_v & sh_l) ri <= ri + 3'd1;
+                end
+            end
+            assign sh_s = who[ri];
+            rs_dec u_rs (
+                .clk(bclk), .rst(brst | ~cfg_rs), .dual(cfg_dual),
+                .in_valid(|dq_v), .in_first(in_f), .in_byte(dq_v[0] ? dq_b[7:0] : dq_b[15:8]),
+                .out_valid(sh_v), .out_first(sh_f), .out_last(sh_l), .out_byte(sh_b),
+                .out_fail(sh_fail), .out_nerr(sh_n));
+        end else begin : g_own
+            assign sh_v = 1'b0; assign sh_f = 1'b0; assign sh_l = 1'b0; assign sh_fail = 1'b0; assign sh_s = 1'b0;
+            assign sh_b = 8'd0; assign sh_n = 5'd0;
+        end
+    endgenerate
+
     // ------------------------------------------------------------ per stream
     genvar g;
     generate
@@ -148,16 +187,26 @@ module ccsds_rx #(
                     ccsds_ilv #(.DEINT(1), .CWLEN(255)) u_deint (
                         .clk(bclk), .rst(brst | ~cfg_rs), .depth(cfg_depth),
                         .in_valid(b_v), .in_first(b_d[9]), .in_byte(b_d[7:0]),
+                        .go(dq_go[g]), .pend(dq_pend[g]), .busy(dq_busy[g]),
                         .out_valid(i_v), .out_first(i_f), .out_last(i_l), .out_cw(i_c), .out_byte(i_b));
                     // decode
                     wire       c_v, c_f, c_l, c_fail;
                     wire [7:0] c_b;
                     wire [4:0] c_n;
-                    rs_dec u_rs (
-                        .clk(bclk), .rst(brst | ~cfg_rs), .dual(cfg_dual),
-                        .in_valid(i_v), .in_first(i_f), .in_byte(i_b),
-                        .out_valid(c_v), .out_first(c_f), .out_last(c_l), .out_byte(c_b),
-                        .out_fail(c_fail), .out_nerr(c_n));
+                    assign dq_v[g] = i_v;
+                    assign dq_f[g] = i_f;
+                    assign dq_b[8*g +: 8] = i_b;
+                    if (SHARE != 0) begin : g_sh
+                        assign c_v = sh_v & (sh_s == g);
+                        assign c_f = sh_f; assign c_l = sh_l; assign c_b = sh_b;
+                        assign c_fail = sh_fail; assign c_n = sh_n;
+                    end else begin : g_rs1
+                        rs_dec u_rs (
+                            .clk(bclk), .rst(brst | ~cfg_rs), .dual(cfg_dual),
+                            .in_valid(i_v), .in_first(i_f), .in_byte(i_b),
+                            .out_valid(c_v), .out_first(c_f), .out_last(c_l), .out_byte(c_b),
+                            .out_fail(c_fail), .out_nerr(c_n));
+                    end
                     // codewords leave in groups of cfg_depth, as they went in
                     reg [2:0] cwi = 3'd0;
                     reg [7:0] pos = 8'd0;
@@ -191,6 +240,7 @@ module ccsds_rx #(
                     ccsds_ilv #(.DEINT(0), .CWLEN(223)) u_reint (
                         .clk(bclk), .rst(brst | ~cfg_rs), .depth(cfg_depth),
                         .in_valid(q_v), .in_first(q_f), .in_byte(q_b),
+                        .go(1'b1), .pend(), .busy(),
                         .out_valid(o_v), .out_first(o_f), .out_last(o_l), .out_cw(), .out_byte(o_b));
                     reg       x_v = 1'b0, x_f = 1'b0, x_l = 1'b0, x_fail = 1'b0;
                     reg [7:0] x_b = 8'd0;
@@ -210,6 +260,8 @@ module ccsds_rx #(
                     assign cw_fail[g]   = cwf;
                     assign cw_nerr[5*g +: 5] = cwn;
                 end else begin : g_nors
+                    assign dq_pend[g] = 1'b0; assign dq_busy[g] = 1'b0;
+                    assign dq_v[g] = 1'b0; assign dq_f[g] = 1'b0; assign dq_b[8*g +: 8] = 8'd0;
                     assign out_valid[g] = b_v;
                     assign out_first[g] = b_d[9];
                     assign out_last[g]  = b_d[8];
@@ -220,6 +272,8 @@ module ccsds_rx #(
                     assign cw_nerr[5*g +: 5] = 5'd0;
                 end
             end else begin : g_off
+                assign dq_pend[g] = 1'b0; assign dq_busy[g] = 1'b0;
+                assign dq_v[g] = 1'b0; assign dq_f[g] = 1'b0; assign dq_b[8*g +: 8] = 8'd0;
                 assign st_lock[g] = 1'b0;
                 assign st_inv[g]  = 1'b0;
                 assign st_ovf[g]  = 1'b0;

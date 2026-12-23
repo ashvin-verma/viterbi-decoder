@@ -123,6 +123,14 @@ def qf(x):
     return 0.5 * math.erfc(x / math.sqrt(2))
 
 
+def channel_theory(qmode, gain, scale):
+    """Rate of wrong signs behind the quantiser. The 15-level one rounds to
+    nearest, so its sign changes half a step below zero (what lies there has
+    magnitude 0, an erasure)."""
+    g, s = gain / 8192, scale / 8192
+    return (qf((g + 0.5) / s) + qf((g - 0.5) / s)) / 2 if qmode == 0 else qf(g / s)
+
+
 def union_bound(e_db):
     """Rate 1/2 (171,133), unquantised soft decision."""
     c = [36, 211, 1404, 11633, 77433, 502690, 3322763, 21292910, 134365911, 843425871]
@@ -193,7 +201,7 @@ class Board:
         errs, bits, raw = (sum(x[i] for x in v) for i in range(3))
         on = sum(x[1] > 0 for x in v)
         return {"ebn0": ebn0, "bits": bits, "errs": errs, "ber": errs / max(bits, 1),
-                "raw": raw / max(2 * cyc * on, 1), "raw_theory": qf(gain / scale),
+                "raw": raw / max(2 * cyc * on, 1), "raw_theory": channel_theory(qmode, gain, scale),
                 "union_bound": union_bound(ebn0) if rate == 0 else None, "per_lane": v}
 
     # ------------------------------------------------------------ receive chain
@@ -305,7 +313,7 @@ class Board:
             time.sleep(max(0.0, min(20.0, end - time.monotonic())))
             g, st = self.rx_counters()
         self.rx_stop()
-        return {"ebn0": ebn0, "raw": g["raw"] / max(g["symbols"], 1), "raw_theory": qf(gain / scale), "streams": st}
+        return {"ebn0": ebn0, "raw": g["raw"] / max(g["symbols"], 1), "raw_theory": channel_theory(0, gain, scale), "streams": st}
 
 
 def main():

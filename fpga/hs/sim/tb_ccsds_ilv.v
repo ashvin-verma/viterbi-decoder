@@ -15,12 +15,12 @@ module tb_ccsds_ilv;
     wire dv, df, dl, rv, rf, rl;
     wire [2:0] dc, rc;
     wire [7:0] dbt, rbt;
-    ccsds_ilv #(.DEINT(1)) u_de (.clk(clk), .rst(rst), .depth(DEPTH[3:0]), .in_valid(in_valid), .in_first(in_first),
+    ccsds_ilv #(.DEINT(1)) u_de (.clk(clk), .rst(rst), .depth(DEPTH[3:0]), .go(1'b1), .pend(), .busy(), .in_valid(in_valid), .in_first(in_first),
         .in_byte(in_byte), .out_valid(dv), .out_first(df), .out_last(dl), .out_cw(dc), .out_byte(dbt));
     // back: codeword order in, channel order out
     reg bf = 1;
     always @(posedge clk) if (dv) bf <= dl;
-    ccsds_ilv #(.DEINT(0)) u_re (.clk(clk), .rst(rst), .depth(DEPTH[3:0]), .in_valid(dv), .in_first(df & bf),
+    ccsds_ilv #(.DEINT(0)) u_re (.clk(clk), .rst(rst), .depth(DEPTH[3:0]), .go(1'b1), .pend(), .busy(), .in_valid(dv), .in_first(df & bf),
         .in_byte(dbt), .out_valid(rv), .out_first(rf), .out_last(rl), .out_cw(rc), .out_byte(rbt));
     always @(posedge clk) begin
         if (dv) begin

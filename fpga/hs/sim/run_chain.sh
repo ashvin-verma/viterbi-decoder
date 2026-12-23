@@ -2,6 +2,8 @@
 # usage (WSL): run_chain.sh [quick]
 # Depuncturer / node sync tests (tb_hsv_sync) and the whole receive chain
 # (tb_ccsds_rx) against model/chain_ref.py. Build products go to $HOME/hsv.
+# SHARE=1: chain tests with one Reed-Solomon decoder for both streams.
+SHARE=${SHARE:-0}
 set -e
 cd "$(dirname "$0")"
 B=$HOME/hsv; mkdir -p $B
@@ -22,11 +24,11 @@ chain() { # arch rate ebn0 depth frames junk0 junk1 gap [rs flen]
   local rs=${9:-1} flen=${10:-0}
   local dlen=$((rs ? 223 * $4 : flen))
   $PY ../model/chain_ref.py chain $B/ch 7 $2 $3 $4 $5 $6 $7 $rs $flen
-  iverilog -g2012 -o $B/tb_chain$1.vvp -P tb_ccsds_rx.ARCH=$1 -P tb_ccsds_rx.FLEN=$dlen tb_ccsds_rx.v $CHAIN
+  iverilog -g2012 -o $B/tb_chain$1.vvp -P tb_ccsds_rx.ARCH=$1 -P tb_ccsds_rx.SHARE=$SHARE -P tb_ccsds_rx.FLEN=$dlen tb_ccsds_rx.v $CHAIN
   vvp -n $B/tb_chain$1.vvp +pre=$B/ch +rate=$2 +depth=$4 +gap=$8 +thresh=${TH[$2]} +rs=$rs | grep -E "RESULT|stream"
 }
 
-if [ "$1" != quick ]; then
+if [ "$1" != quick ] && [ $SHARE = 0 ]; then
   # scripted slips: depuncturer bit-exact against the model, all rates
   iverilog -g2012 -o $B/tb_sync2.vvp -P tb_hsv_sync.ARCH=2 tb_hsv_sync.v $CORE
   for rate in 0 1 2 3 4; do

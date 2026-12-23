@@ -277,7 +277,7 @@ async def test_rx_channel_and_loop(dut):
             assert c["corrected"] > 0 and c["cw_failed"] == 0
         fr = hb.Board.frames_of(ring, 223)
         assert len(fr) >= 4 and all(f == data and not bad for f, bad in fr)
-        assert abs(g["raw"] / g["symbols"] - hb.qf(gain / scale)) < 0.01
+        assert abs(g["raw"] / g["symbols"] - hb.channel_theory(0, gain, scale)) < 0.006
 
     t = cocotb.start_soon(watch())
     await bridge(body)()
@@ -388,7 +388,7 @@ async def test_commands(dut):
 
         @staticmethod
         def sleep(s):
-            bus.idle(max(1, int(s * 50e6)))
+            bus.idle(max(1, int(min(s, 150e-6) * 50e6)))      # (50 ms of settling time would take hours)
 
     def body():
         real, hb.time = hb.time, SimTime
@@ -396,7 +396,7 @@ async def test_commands(dut):
             b = hb.Board(bus)
             p = b.ber_point(0, 2.0, seconds=60e-6, seed=3)
             dut._log.info("ber_point %s", {k: p[k] for k in ("bits", "errs", "ber", "raw", "raw_theory")})
-            assert p["bits"] > 15000 and 1e-3 < p["ber"] < 2e-2 and abs(p["raw"] - p["raw_theory"]) < 0.01
+            assert p["bits"] > 15000 and 1e-3 < p["ber"] < 2e-2 and abs(p["raw"] - p["raw_theory"]) < 0.006
             b.clocks(ber=False)
             f = b.fer_point(0, 3.3, depth=1, seconds=150e-6, seed=5, settle=120e-6)
             dut._log.info("fer_point %s", f)
