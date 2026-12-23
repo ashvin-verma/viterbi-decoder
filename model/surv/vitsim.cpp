@@ -59,6 +59,7 @@ struct Rng {
 
 static inline int par(unsigned x) { return __builtin_popcount(x) & 1; }
 static int LAB[32];
+static int g_tie = 0;        // -x: 0 AVX2, 1 scalar, 2 and 3 scalar with the tie rules of the RTL
 
 struct Punct { int period; int c0[8], c1[8]; double rate; };
 static Punct get_punct(int r) {
@@ -100,6 +101,8 @@ template <class T> struct Decoder {
             T a = m[x] - mn, b = m[x + 32] - mn;      // stored value = new metric - previous minimum
             T t0 = a + c, t1 = b + cb, u0 = a + cb, u1 = b + c;
             bool d0 = t1 < t0, d1 = u1 < u0;          // predecessor 0 wins ties
+            if (g_tie == 2 && par(x)) { d0 = t1 <= t0; d1 = u1 <= u0; }   // RTL, PACK = 2: the even-parity predecessor does
+            if (g_tie == 3) d1 = u1 <= u0;            // RTL, PACK = 0: the one whose oldest bit is the new bit
             n[2 * x] = d0 ? t1 : t0; n[2 * x + 1] = d1 ? u1 : u0;
             dw |= ((u64)d0 << (2 * x)) | ((u64)d1 << (2 * x + 1));
         }
@@ -337,7 +340,7 @@ int main(int argc, char **argv) {
         std::string k = argv[i], v = argv[i + 1];
         if (k == "-r") rate = atoi(v.c_str()); else if (k == "-e") es = v; else if (k == "-n") n = atol(v.c_str());
         else if (k == "-t") threads = atoi(v.c_str()); else if (k == "-s") seed = strtoull(v.c_str(), 0, 10);
-        else if (k == "-c") cs = v; else if (k == "-d") ds = v; else if (k == "-q") step = atof(v.c_str()); else if (k == "-C") Cs = v; else if (k == "-x") g_scalar = atoi(v.c_str());
+        else if (k == "-c") cs = v; else if (k == "-d") ds = v; else if (k == "-q") step = atof(v.c_str()); else if (k == "-C") Cs = v; else if (k == "-x") { g_scalar = atoi(v.c_str()); g_tie = g_scalar; }
     }
     if (mode == "start") {
         std::vector<int> Cv; for (auto &x : split(Cs, ',')) Cv.push_back(atoi(x.c_str()));
