@@ -9,13 +9,22 @@ endmodule
 module sky130_fd_sc_hd__and2_1 (input wire A, input wire B, output wire X);
   assign X = A & B;
 endmodule
-module sky130_fd_sc_hd__and2_2 (input wire A, input wire B, output wire X);
-  assign X = A & B;
-endmodule
 module sky130_fd_sc_hd__dlxtp_1 (input wire D, input wire GATE, output reg Q);
   always @(D or GATE) if (GATE) Q = D;
 endmodule
+module sky130_fd_sc_hd__buf_1 (input wire A, output wire X);
+  assign X = A;
+endmodule
+module sky130_fd_sc_hd__buf_2 (input wire A, output wire X);
+  assign X = A;
+endmodule
+module sky130_fd_sc_hd__buf_4 (input wire A, output wire X);
+  assign X = A;
+endmodule
 // with VITERBI_SKY130_MUXLATCH: the latch is this mux with X fed back to A0
+module sky130_fd_sc_hd__mux2_4 (input wire A0, input wire A1, input wire S, output wire X);
+  assign X = S ? A1 : A0;
+endmodule
 module sky130_fd_sc_hd__mux2_1 (input wire A0, input wire A1, input wire S, output wire X);
   assign X = S ? A1 : A0;
 endmodule

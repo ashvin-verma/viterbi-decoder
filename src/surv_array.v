@@ -23,18 +23,16 @@
 // edge that starts the write cycle and must hold until the edge that ends it.
 // The row decode is a product of the two one-hot digits.
 //
-// No net is loaded by a whole row. A row is cut into pieces of at most SEG_W
-// bits for the write, each with its own enable gate (the gate of its
-// vit_word), and into pieces of at most SEG_R bits for the read, each with
-// its own read-select gate (vit_and2, a gate synthesis keeps). With one gate
-// per row the enable and the read select have W loads each, and the layout
-// flow repaired every one of them with 4 to 8 buffers (measured on GF180 at 24
-// rows of 64: 297 buffers, about 10k um2, on 48 nets). The placer keeps the
-// columns together, not the rows, so a piece's net also runs from column to
-// column: 8 enable pins of the GF180 latch (0.08 pF) and 14 read gates
-// (0.07 pF) leave room for that wire under the flow's 0.16 pF a net; 14
-// enable pins did not (every piece got a buffer). The nets that still reach
-// every row are the write pulse, the digits and d.
+// Drivers. One gate per row for the write (the u_en of its vit_word) and one
+// for the read, each with its own drivers for pieces of at most SEG_W and SEG_R
+// bits next to their loads. So the nets that reach every row are the write
+// pulse and the data bits, one load a row, and the digits, one load for each
+// row they take part in. Why not leave it to the layout flow (measured on the
+// 2x2 GF180 build, 24 rows, slow corner): with W loads on a row's enable and
+// on its read select, repair put a buffer or more on every one, 5k um2 in all,
+// and a data bit driven by a drive-2 latch had edges of 4 to 8 ns.
+// d should come from outputs of drive 4: 33 rows are 0.15 pF of pins. SEG_D
+// splits the rows between d and further drivers, for more rows than that.
 //
 // Read: each bit is gated by its row's select and the rows are ORed, i.e. one
 // AND term per stored bit, the same count as a state-first read (measured:
@@ -48,8 +46,9 @@ module surv_array #(
     parameter int ROWS = 24,
     parameter int W    = 64,
     parameter int NL   = 8,                              // radix of the low digit
-    parameter int SEG_W = 8,                             // most bits on one enable gate
-    parameter int SEG_R = 14,                            // most bits on one read-select gate
+    parameter int SEG_W = 8,                             // most bits on one enable driver
+    parameter int SEG_R = 14,                            // most bits on one read-select driver
+    parameter int SEG_D = 36,                            // most rows on one driver of a data bit
     parameter int LW   = (NL > 1) ? $clog2(NL) : 1,
     parameter int NH   = (ROWS + NL - 1) / NL,
     parameter int HW   = (NH > 1) ? $clog2(NH) : 1
@@ -72,36 +71,57 @@ module surv_array #(
 `endif
 
 `ifdef SURV_ARRAY_LATCH
-  wire [NL-1:0] w_lo = NL'(1) << wr_lo;
-  wire [NL-1:0] r_lo = NL'(1) << rd_lo;
-  wire [NH-1:0] w_hi = NH'(1) << wr_hi;
-  wire [NH-1:0] r_hi = NH'(1) << rd_hi;
+  // one-hot digits, each line with a driver: its rows can be anywhere
+  wire [NL-1:0] w_lo, r_lo;
+  wire [NH-1:0] w_hi, r_hi;
+  wire [2*(NL+NH)-1:0] dig = {NL'(1) << wr_lo, NL'(1) << rd_lo, NH'(1) << wr_hi, NH'(1) << rd_hi};
+  genvar i_d;
+  generate
+    for (i_d = 0; i_d < 2*(NL+NH); i_d = i_d + 1) begin : g_dig
+      wire z;
+      vit_buf u_b (.a(dig[i_d]), .z(z));
+      if (i_d < NH)             begin : g_rh assign r_hi[i_d]             = z; end
+      else if (i_d < 2*NH)      begin : g_wh assign w_hi[i_d - NH]        = z; end
+      else if (i_d < 2*NH + NL) begin : g_rl assign r_lo[i_d - 2*NH]      = z; end
+      else                      begin : g_wl assign w_lo[i_d - 2*NH - NL] = z; end
+    end
+  endgenerate
 
   wire pulse;
-  vit_pulse u_p (.clk(clk), .en(wr_en), .pulse(pulse));
+  vit_pulse #(.BIG(ROWS > 16)) u_p (.clk(clk), .en(wr_en), .pulse(pulse));
 
-  // pieces of a row: the first W % N are one bit longer
-  localparam int NW = (W + SEG_W - 1) / SEG_W;
+  // pieces of a row for the read: the first W % NR are one bit longer
   localparam int NR = (W + SEG_R - 1) / SEG_R;
 
-  wire [ROWS*W-1:0] gated;
+  // The first share of the rows hangs on d itself, every further one has a
+  // buffer of its own per bit.
+  localparam int ND = (ROWS + SEG_D - 1) / SEG_D;
+  localparam int RD = (ROWS + ND - 1) / ND;              // rows in a share
+  wire [ND*W-1:0] dc;
+  assign dc[W-1:0] = d;
   genvar r, s;
   generate
-    for (r = 0; r < ROWS; r = r + 1) begin : g_row
-      wire         w_sel = w_hi[r / NL] & w_lo[r % NL];
-      wire [W-1:0] bits;
-      for (s = 0; s < NW; s = s + 1) begin : g_ws
-        localparam int LO = s * (W / NW) + ((s < W % NW) ? s : (W % NW));
-        localparam int SW = W / NW + ((s < W % NW) ? 1 : 0);
-        vit_word #(.W(SW)) u_w (
-          .clk(clk), .pulse(pulse), .sel(w_sel), .d(d[LO +: SW]), .q(bits[LO +: SW])
-        );
+    for (r = 1; r < ND; r = r + 1) begin : g_dc
+      for (s = 0; s < W; s = s + 1) begin : g_b
+        vit_buf #(.DRIVE(4)) u_d (.a(d[s]), .z(dc[r*W + s]));
       end
+    end
+  endgenerate
+
+  wire [ROWS*W-1:0] gated;
+  generate
+    for (r = 0; r < ROWS; r = r + 1) begin : g_row
+      wire [W-1:0] bits;
+      vit_word #(.W(W), .SEG(SEG_W)) u_w (
+        .clk(clk), .pulse(pulse), .sel(w_hi[r / NL] & w_lo[r % NL]), .d(dc[(r / RD)*W +: W]), .q(bits)
+      );
+      wire         r_row;
+      vit_and2 u_ra (.a(r_hi[r / NL]), .b(r_lo[r % NL]), .z(r_row));
       for (s = 0; s < NR; s = s + 1) begin : g_rs
         localparam int LO = s * (W / NR) + ((s < W % NR) ? s : (W % NR));
         localparam int SW = W / NR + ((s < W % NR) ? 1 : 0);
         wire r_sel;
-        vit_and2 u_rs (.a(r_hi[r / NL]), .b(r_lo[r % NL]), .z(r_sel));
+        vit_buf #(.DRIVE(3)) u_rb (.a(r_row), .z(r_sel));
         assign gated[r*W + LO +: SW] = bits[LO +: SW] & {SW{r_sel}};
       end
     end

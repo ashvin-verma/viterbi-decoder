@@ -72,15 +72,17 @@ module pm_mem #(
   genvar h, w;
   generate
     for (h = 0; h < 4; h = h + 1) begin : g_half
-      wire [H-1:0]   sel = H'(1) << a[h];
+      wire [H-1:0]   sel_i = H'(1) << a[h];
+      wire [H-1:0]   sel;           // a word's select has W + 1 loads: a driver of its own behind the decoder's gate
       wire [H*W-1:0] gated;
       for (w = 0; w < H; w = w + 1) begin : g_word
         localparam int            BANK = h / 2;
         localparam logic [AW-1:0] WORD = AW'(2*w + (h % 2));
         localparam int            ADDR = int'({(^WORD) ^ (BANK == 1), WORD});
         wire [W:0] q;
+        vit_buf #(.DRIVE(1)) u_sb (.a(sel_i[w]), .z(sel[w]));
         if (DEC) begin : g_dec
-          vit_word #(.W(W + 1)) u_w (
+          vit_word #(.W(W + 1), .STRONG({1'b1, {W{1'b0}}})) u_w (   // the decision bit loads every survivor row
             .clk(clk), .pulse(pul[h]), .sel(sel[w]),
             .d((BANK == 1) ? {dec1, wr1} : {dec0, wr0}), .q(q)
           );

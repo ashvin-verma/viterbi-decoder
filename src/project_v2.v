@@ -20,7 +20,9 @@
 // and doubts; uo_out[5] = pass, uo_out[3] = fail, uo_out[4] = mismatch.
 module tt_um_ashvin_viterbi2 #(
     parameter K = 7,
-    parameter Q = 4,                 // decision depth = (Q + 1) * (K - 1) symbols
+    parameter ROWS = 33,             // survivor rows: decision depth = ROWS + K - 1 symbols (39). 33 is the
+                                     // most a traceback a symbol can read (K = 7: 34 clocks a symbol)
+    parameter PACK = 2,              // survivor rows of 56 bits instead of 64 at K = 7 (surv_unit)
     parameter G0_OCT = 'o117,        // CCSDS 171/133 in the core's tap order
     parameter G1_OCT = 'o155
 ) (
@@ -33,6 +35,7 @@ module tt_um_ashvin_viterbi2 #(
     input  wire       clk,
     input  wire       rst_n
 );
+  localparam DEPTH = ROWS + K - 1;   // decision depth, for the test benches
   wire tx    = ui_in[6];
   wire rst_i = ~rst_n;
 
@@ -83,7 +86,7 @@ module tt_um_ashvin_viterbi2 #(
   wire       par_run;
   wire [7:0] par_rd, par_wr;
 
-  viterbi_core_ip #(.K(K), .Q(Q), .G0_OCT(G0_OCT), .G1_OCT(G1_OCT), .DOUBTW(2), .LEND(TX_MEM)) u_core (
+  viterbi_core_ip #(.K(K), .ROWS(ROWS), .PACK(PACK), .G0_OCT(G0_OCT), .G1_OCT(G1_OCT), .DOUBTW(2), .LEND(TX_MEM)) u_core (
     .clk(clk), .rst(rx_hold),
     .rx_sym_valid(core_valid), .rx_sym_ready(core_ready),
     .rx_sym(core_sym), .rx_doubt(core_doubt),

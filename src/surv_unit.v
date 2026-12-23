@@ -267,18 +267,23 @@ module surv_unit #(
       wire [5*NG-1:0] grp;
       genvar g;
       for (g = 0; g < NG; g = g + 1) begin : g_grp
-        vit_word #(.W(5)) u_w (
+        vit_word #(.W(5), .STRONG(5'b11111)) u_w (
           .clk(clk), .pulse(gpulse), .sel(gcnt == GW'(g)), .d(code), .q(grp[5*g +: 5])
         );
       end
       // The left-over butterflies are the last ones: they are still in the
       // trit flops when the row is written, and until the next symbol's first
       // write cycle.
+      wire [W-5*NG-1:0] rest;
       if (REM == 2) begin : g_r2
-        assign row_w = {st, tq1, tq2, grp};
+        assign rest = {st, tq1, tq2};
       end else begin : g_r1
-        assign row_w = {st, tq1, grp};
+        assign rest = {st, tq1};
       end
+      for (g = 0; g < W - 5*NG; g = g + 1) begin : g_rest     // flops of drive 1, loads in every row
+        vit_buf #(.DRIVE(4)) u_b (.a(rest[g]), .z(row_w[5*NG + g]));
+      end
+      assign row_w[5*NG-1:0] = grp;
       wire _unused = &{dec_row, 1'b0};
     end else begin : g_plain
       assign row_w = dec_row;

@@ -2,7 +2,8 @@
 
 Shares no addressing with the RTL: states are plain shift-register values, survivors a (time, state)
 array, metrics are never normalised. The two tie rules are the RTL's, written out logically.
-usage: model.py <out prefix> <K> <Q> <hard|soft> <n symbols> <seed> <mode> [rate code] [tie0]
+usage: model.py <out prefix> <K> <Q | rROWS> <hard|soft> <n symbols> <seed> <mode> [rate code] [tie0]
+The traceback reads Q*(K-1) rows, or ROWS of them (r33). tie0: the tie rule of PACK = 2 (acs_bfly TIE0).
 With a rate code (1..4, CCSDS punctured rates) it also writes <prefix>.pin: the symbols as the chip's pins
 get them, one or two per bit time, for the depuncturer in front of the core.
 """
@@ -17,8 +18,8 @@ def encode(bits,K):
     for b in bits:
         r=((r<<1)|int(b))&((1<<K)-1); out.append([bin(r&g).count('1')&1 for g in G])
     return np.array(out)
-def decode(rx,doubt,K,Q,MAG,init,force=None,tie0=False):
-    M=K-1;S=1<<M;ROWS=Q*M
+def decode(rx,doubt,K,Q,MAG,init,force=None,tie0=False,rows=None):
+    M=K-1;S=1<<M;ROWS=rows or Q*M
     s=np.arange(S); b=s&1; p0=s>>1; p1=p0|(S>>1)
     G=CODES[K]
     e0=np.stack([par(((p0<<1)|b)&g) for g in G],1)     # branch symbol from p0; from p1 it is the complement
@@ -48,7 +49,8 @@ def decode(rx,doubt,K,Q,MAG,init,force=None,tie0=False):
             out.append(dd)
     return np.array(out,dtype=np.int8),peak
 if __name__=='__main__':
-    pre,K,Q,kind,N,seed,mode=sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),sys.argv[4],int(sys.argv[5]),int(sys.argv[6]),sys.argv[7]
+    pre,K,Q,kind,N,seed,mode=sys.argv[1],int(sys.argv[2]),sys.argv[3],sys.argv[4],int(sys.argv[5]),int(sys.argv[6]),sys.argv[7]
+    ROWS=int(Q[1:]) if Q[0]=='r' else int(Q)*(K-1)
     rng=np.random.default_rng(seed); MAG=3 if kind=='soft' else 1
     SP={5:5,7:8,9:10}[K]; W=int(np.ceil(np.log2((SP+1)*MAG+1))); init=1<<(W-1)
     bits=rng.integers(0,2,N); tx=encode(bits,K)
@@ -71,7 +73,7 @@ if __name__=='__main__':
                 v=(r[i]<<5)|(d[i]<<2)|(junk[t]&0x13)     # the other pins: don't care
             f.write('%x\n'%v)
     doubt=doubt.copy(); doubt[mask==1,0]=MAG; doubt[mask==2,1]=MAG
-    out,peak=decode(rx,doubt,K,Q,MAG,init,tie0='tie0' in sys.argv[8:])
+    out,peak=decode(rx,doubt,K,None,MAG,init,tie0='tie0' in sys.argv[8:],rows=ROWS)
     assert peak<(1<<W),peak
     with open(pre+'.in','w') as f:
         for r,d in zip(rx,doubt): f.write('%x\n'%((r[0]<<5)|(r[1]<<4)|(d[0]<<2)|d[1]))
