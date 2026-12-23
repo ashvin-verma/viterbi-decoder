@@ -67,15 +67,15 @@ module hsv_tb #(
 
     wire [AWT-1:0] wcnt_x = wcnt;          // zero-extended
     wire [AWT-1:0] ph_x   = (C > 1) ? ph : 1'b0;
-    reg            w_v = 1'b0;
-    reg [AWT-1:0]  w_a = {AWT{1'b0}};
-    reg [63:0]     w_d = 64'd0;
+    (* shreg_extract = "no" *) reg            w_v = 1'b0;
+    (* shreg_extract = "no" *) reg [AWT-1:0]  w_a = {AWT{1'b0}};
+    (* shreg_extract = "no" *) reg [63:0]     w_d = 64'd0;
     // two more register stages on the way to the RAMs (one copy each): the
     // block RAM columns are where they are, and their inputs have a long
     // setup time. An entry is read at the earliest 3 clocks after it is in.
-    reg            w_v1 = 1'b0;
-    reg [AWT-1:0]  w_a1 = {AWT{1'b0}};
-    reg [63:0]     w_d1 = 64'd0;
+    (* shreg_extract = "no" *) reg            w_v1 = 1'b0;
+    (* shreg_extract = "no" *) reg [AWT-1:0]  w_a1 = {AWT{1'b0}};
+    (* shreg_extract = "no" *) reg [63:0]     w_d1 = 64'd0;
     (* keep = "true" *) reg            w_v2a = 1'b0, w_v2b = 1'b0;
     (* keep = "true" *) reg [AWT-1:0]  w_a2a = {AWT{1'b0}}, w_a2b = {AWT{1'b0}};
     (* keep = "true" *) reg [63:0]     w_d2a = 64'd0, w_d2b = 64'd0;

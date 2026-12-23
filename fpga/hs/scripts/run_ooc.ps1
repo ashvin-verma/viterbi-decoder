@@ -32,5 +32,12 @@ $env:OOC_DCP = if ($Dcp) { "1" } else { "0" }
 if ($Clk2) { $env:OOC_CLK2 = $Clk2 } else { Remove-Item Env:OOC_CLK2 -ErrorAction SilentlyContinue }
 if ($Xdc) { $env:OOC_XDC = "$hs/$Xdc" } else { Remove-Item Env:OOC_XDC -ErrorAction SilentlyContinue }
 $fl = $Files | ForEach-Object { "$hs/$_" }
-& "D:\Xilinx\Vivado\2024.2\bin\vivado.bat" -mode batch -nojournal -log "$out/vivado.log" -source "$hs/scripts/ooc.tcl" -tclargs $out $Top $Period @fl > "$out/stdout.log"
+# Now and then synth_design stops at once with "couldn't read file" on one of
+# Vivado's own scripts (seen while other jobs load the disk); a second try works.
+foreach ($try in 1..3) {
+    & "D:\Xilinx\Vivado\2024.2\bin\vivado.bat" -mode batch -nojournal -log "$out/vivado.log" -source "$hs/scripts/ooc.tcl" -tclargs $out $Top $Period @fl > "$out/stdout.log"
+    if ((Test-Path "$out/summary.txt") -or -not (Select-String -Path "$out/vivado.log" -Pattern "couldn't read file" -Quiet)) { break }
+    Write-Output "Vivado could not read one of its own scripts (try $try)"
+    Start-Sleep -Seconds 20
+}
 if (Test-Path "$out/summary.txt") { Get-Content "$out/summary.txt" } else { Write-Output "VIVADO FAILED"; Select-String -Path "$out/vivado.log" -Pattern '^ERROR' | Select-Object -First 10 | ForEach-Object { $_.Line } }

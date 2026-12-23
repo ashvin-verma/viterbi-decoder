@@ -132,7 +132,7 @@ module hsv_ber #(
     (* ASYNC_REG = "true" *) reg [2:0] s_start = 3'd0, s_stop = 3'd0, s_snap = 3'd0;
     reg [6:0]  seq = 7'd0;
     reg        seq_on = 1'b0;
-    reg [3:0]  snap_sr = 4'd0;
+    reg [9:0]  snap_sr = 10'd0;
     wire       p_start = s_start[2] ^ s_start[1];
     wire       p_stop  = s_stop[2]  ^ s_stop[1];
     wire       p_snap  = s_snap[2]  ^ s_snap[1];
@@ -172,11 +172,11 @@ module hsv_ber #(
         lim_eq  <= {cy2 == r_limit[47:32], cy1[15:0] == r_limit[31:16], cy0[15:0] == r_limit[15:0]};
         lim_hit <= lim_on & f_run & (&lim_eq);
 
-        snap_sr <= {snap_sr[2:0], p_snap};
+        snap_sr <= {snap_sr[8:0], p_snap};
         if (snap_sr[0]) s_cyc[15:0]  <= cy0[15:0];
         if (snap_sr[1]) s_cyc[31:16] <= cy1[15:0];
         if (snap_sr[2]) s_cyc[47:32] <= cy2;
-        if (snap_sr[3]) f_sack <= ~f_sack;
+        if (snap_sr[9]) f_sack <= ~f_sack;       // the lanes have theirs by now
     end
 
     // ---------------------------------------------------------------- lanes
@@ -190,8 +190,15 @@ module hsv_ber #(
                              .ab(ab), .qb(fq[17*(2*g+1) +: 17]));
         end
         for (g = 0; g < NCORE; g = g + 1) begin : g_lane
-            (* keep = "true" *) reg l_rst = 1'b1, l_run = 1'b0, l_snap = 1'b0;
-            always @(posedge clk) begin l_rst <= f_rst; l_run <= f_run; l_snap <= snap_sr[0]; end
+            // three registers on the way to each lane: the lanes are spread
+            // over the whole device
+            (* keep = "true", shreg_extract = "no" *) reg [2:0] q_rst = 3'b111, q_run = 3'b000, q_snap = 3'b000;
+            always @(posedge clk) begin
+                q_rst  <= {q_rst[1:0],  f_rst};
+                q_run  <= {q_run[1:0],  f_run};
+                q_snap <= {q_snap[1:0], snap_sr[0]};
+            end
+            wire l_rst = q_rst[2], l_run = q_run[2], l_snap = q_snap[2];
             hsv_ber_lane #(.ARCH(ARCH), .L(L), .AW(AW), .IDX(g)) u_lane (
                 .clk(clk), .rst(l_rst), .run(l_run),
                 .rate(r_rate), .qmode(r_qmode), .gain(r_gain), .scale(r_scale), .seed(r_seed),
