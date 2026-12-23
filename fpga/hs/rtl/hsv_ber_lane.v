@@ -87,7 +87,7 @@ module hsv_ber_lane #(
 );
     localparam C = (ARCH == 2) ? 2 : 1;
     // clocks from a source bit to its decoded bit at the comparator
-    localparam LATC = C * (4 * L - 1) + 28;
+    localparam LATC = C * (4 * L - 1) + 29;
     localparam [31:0] SALT = 32'h9E3779B9 * (IDX + 1);
 
     (* keep = "true" *) reg rst_r = 1'b1, rst_c = 1'b1;
@@ -178,7 +178,7 @@ module hsv_ber_lane #(
         d3 <= d2; d4 <= d3; d5 <= d4; d6 <= d5;
     end
 
-    // ---------------------------------------------------------------- quantiser (two clocks)
+    // ---------------------------------------------------------------- quantiser (three clocks)
     // integer part of p: 10 bits are enough (|p| < 2^8 steps)
     function [5:0] qa;             // {sign, in range, low 3 bits... } stage 1
         input [9:0] q;
@@ -207,13 +207,18 @@ module hsv_ber_lane #(
     reg [3:0] s0 = 4'd0, s1 = 4'd0;
     reg       sv = 1'b0;
     reg [1:0] raw = 2'd0;
+    // a fabric register behind each DSP: the quantiser need not sit at the
+    // DSP column
+    (* dont_touch = "true" *) reg [9:0] pq0 = 10'd0, pq1 = 10'd0;
     always @(posedge clk) begin
-        q0a <= qa(p0[42:33], qm);                     // d5
-        q1a <= qa(p1[42:33], qm);
-        s0  <= d5[1] ? qb(q0a, qm[0]) : {q0a[5], 3'd0};   // d6: punctured -> erasure
-        s1  <= d5[0] ? qb(q1a, qm[0]) : {q1a[5], 3'd0};
-        sv  <= d5[4];
-        raw <= d5[4] ? ({1'b0, q0a[5] ^ d5[3]} + {1'b0, q1a[5] ^ d5[2]}) : 2'd0;
+        pq0 <= p0[42:33];                             // d5
+        pq1 <= p1[42:33];
+        q0a <= qa(pq0, qm);                           // d6
+        q1a <= qa(pq1, qm);
+        s0  <= d6[1] ? qb(q0a, qm[0]) : {q0a[5], 3'd0};   // d7: punctured -> erasure
+        s1  <= d6[0] ? qb(q1a, qm[0]) : {q1a[5], 3'd0};
+        sv  <= d6[4];
+        raw <= d6[4] ? ({1'b0, q0a[5] ^ d6[3]} + {1'b0, q1a[5] ^ d6[2]}) : 2'd0;
     end
 
     // ---------------------------------------------------------------- decoder

@@ -11,6 +11,7 @@ for seed in 1 2; do
     vvp -n $B/tb_frame.vvp +pre=$B/fs | grep -E "RESULT|byte "
   done
 done
+iverilog -g2012 -o $B/tb_afifo.vvp tb_hsv_afifo.v ../rtl/ccsds_frame.v && vvp -n $B/tb_afifo.vvp | grep -E "RESULT|word "
 for depth in 1 2 5 8; do
   $PY ../model/chain_ref.py ilv $B/ilv 7 $depth 3
   iverilog -g2012 -o $B/tb_ilv.vvp -P tb_ccsds_ilv.DEPTH=$depth tb_ccsds_ilv.v ../rtl/ccsds_frame.v

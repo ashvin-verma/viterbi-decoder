@@ -175,7 +175,7 @@ module ccsds_derand (
 endmodule
 
 // -----------------------------------------------------------------------------
-// hsv_afifo: two-clock FIFO, 2^AW entries in distributed RAM, Gray pointers.
+// hsv_afifo: two-clock FIFO, 2^AW - 1 entries in distributed RAM, Gray pointers.
 // The writer has no back-pressure: a word written while full is dropped and
 // ovf pulses. The reader gets every word as soon as it has crossed
 // (rd_valid for one rclk per word).
@@ -199,20 +199,33 @@ module hsv_afifo #(
     reg [AW:0] rbin = {(AW+1){1'b0}}, rgray = {(AW+1){1'b0}};
     (* ASYNC_REG = "true" *) reg [AW:0] rg1 = {(AW+1){1'b0}}, rg2 = {(AW+1){1'b0}};   // read pointer in wclk
     (* ASYNC_REG = "true" *) reg [AW:0] wg1 = {(AW+1){1'b0}}, wg2 = {(AW+1){1'b0}};   // write pointer in rclk
-    wire [AW:0] wbin_n  = wbin + 1'b1;
-    wire        full    = (wgray == {~rg2[AW:AW-1], rg2[AW-2:0]});
+    // The full flag is a register (the write enable of the RAM is one LUT
+    // behind wr_en). It is made from the fill of the clock before, so it
+    // goes up one entry early: 2^AW - 1 entries are usable.
+    function [AW:0] g2b(input [AW:0] gr);
+        integer i;
+        begin
+            g2b[AW] = gr[AW];
+            for (i = AW - 1; i >= 0; i = i - 1) g2b[i] = g2b[i+1] ^ gr[i];
+        end
+    endfunction
+    localparam [AW:0] NEARLY = (1 << AW) - 1;
+    reg  [AW:0] rbin_s = {(AW+1){1'b0}};
+    reg         full_r = 1'b0;
+    wire [AW:0] wbin_n = wbin + 1'b1;
+    wire [AW:0] fill   = wbin - rbin_s;
+    wire        do_wr  = wr_en & ~full_r;
     always @(posedge wclk) begin
         rg1 <= rgray; rg2 <= rg1;
-        ovf <= 1'b0;
+        rbin_s <= g2b(rg2);
+        full_r <= (fill >= NEARLY);
+        ovf    <= wr_en & full_r & ~wrst;
         if (wrst) begin
             wbin <= {(AW+1){1'b0}}; wgray <= {(AW+1){1'b0}};
-        end else if (wr_en) begin
-            if (full) ovf <= 1'b1;
-            else begin
-                mem[wbin[AW-1:0]] <= wr_data;
-                wbin  <= wbin_n;
-                wgray <= wbin_n ^ (wbin_n >> 1);
-            end
+        end else if (do_wr) begin
+            mem[wbin[AW-1:0]] <= wr_data;
+            wbin  <= wbin_n;
+            wgray <= wbin_n ^ (wbin_n >> 1);
         end
     end
     wire [AW:0] rbin_n = rbin + 1'b1;

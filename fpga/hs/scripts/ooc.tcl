@@ -42,7 +42,7 @@ if {$clk2 ne ""} {
     create_clock -period [lindex $clk2 1] -name [lindex $clk2 0] [get_ports [lindex $clk2 0]]
     set_clock_groups -asynchronous -group clk -group [lindex $clk2 0]
 }
-if {[info exists ::env(OOC_XDC)]} { read_xdc $::env(OOC_XDC) }
+if {[info exists ::env(OOC_XDC)]} { read_xdc -unmanaged $::env(OOC_XDC) }   ;# unmanaged: loops allowed
 report_utilization -file synth_util.rpt
 
 opt_design
@@ -58,6 +58,18 @@ report_timing_summary -file timing_summary.rpt
 report_utilization -file util.rpt
 report_utilization -hierarchical -file util_hier.rpt
 report_timing -max_paths 10 -nworst 1 -file timing_paths.rpt
+# worst endpoint per register name (bus bits and array elements folded): where else it is tight
+set seen [dict create]
+set fh [open timing_spots.txt w]
+foreach tp [get_timing_paths -max_paths 2000 -nworst 1 -setup -slack_lesser_than 0.3] {
+    set e [regsub -all {\[[0-9]+\]} [get_property ENDPOINT_PIN $tp] {[*]}]
+    if {![dict exists $seen $e]} {
+        dict set seen $e 1
+        puts $fh [format "%7.3f  lv %2d  %s -> %s" [get_property SLACK $tp] [get_property LOGIC_LEVELS $tp] \
+            [regsub -all {\[[0-9]+\]} [get_property STARTPOINT_PIN $tp] {[*]}] $e]
+    }
+}
+close $fh
 report_pulse_width -file pulse_width.rpt
 report_design_analysis -logic_level_distribution -file logic_levels.rpt
 
