@@ -11,50 +11,73 @@ You can also include images in this folder and reference them in the markdown. E
 
 Voyager 1 and 2 protect their telemetry with a K=7, rate-1/2 convolutional code with generators 171/133 (octal). The spacecraft only encode; Viterbi decoders at NASA's Deep Space Network decode on the ground. For the Uranus and Neptune encounters, Voyager 2 added a Reed-Solomon (255,223) outer code, and CCSDS later standardised that pairing.
 
-This chip holds both ends of such a link, in two halves that share one 2x2 tile:
+This chip holds both ends of such a link:
 
-- a **Viterbi decoder** for Voyager's K=7 code, which CCSDS, Wi-Fi (802.11a/g) and DVB-S also use;
-- a **CCSDS telemetry transmitter**: attached sync marker, pseudo-randomizer, Reed-Solomon (255,223), and the same convolutional code with optional puncturing.
+- a **soft-decision Viterbi decoder** for Voyager's K=7 code, which CCSDS, Wi-Fi (802.11a/g) and DVB-S also use, with the CCSDS punctured rates 2/3 to 7/8 on the receive side;
+- a **CCSDS telemetry transmitter**: attached sync marker, pseudo-randomizer, Reed-Solomon (255,223), and the same convolutional code with optional puncturing;
+- a **self-test** that runs the decoder on its own test stream and shows pass or fail on a pin.
 
 `ui_in[7]` selects the decoder interface: 0 = raw symbols, 1 = byte batch. `ui_in[6]` = 1 switches to the transmitter.
 
+This is the second version of the design. The first, with a hard-decision decoder, went to the GF180 shuttle in December 2026.
+
 ### Decoder
 
-- 64 states, hard decision, traceback depth D = 32.
-- The add-compare-select unit sweeps all 64 states one at a time. It needs 68 clock cycles per received symbol, and each symbol yields one decoded bit. At 14.3 MHz that is about 210 kbit/s.
-- The traceback of a symbol runs while the next symbol is swept. The decoder is ready for the next symbol 68 clocks after it took one. That symbol's decoded bit comes out 26 clocks later, 94 clocks after the symbol was taken, and `uo_out[1]` holds it until the next bit. So ready does not mean that the last bit is out: wait for the bit, not for ready, before a reset or transmit mode.
-- Path metrics are 4 bits wide and normalized every symbol. They never saturate, so streams can run without limit.
-- The 26 x 64 survivor bits are stored in latches. The path-metric banks are clock-gated.
+- 64 states, 3-bit soft input (a hard bit and a 2-bit doubt per code bit), decision depth 30 symbols.
+- One add-compare-select unit does one butterfly (two states) per clock: 34 clocks per received symbol, and each symbol yields one decoded bit. That is 490 kbit/s at 16.7 MHz (GF180 build) and 1.47 Mbit/s at 50 MHz (Sky130 build), the clocks both builds are signed off at.
+- The path metrics are kept in latches, one copy, updated in place: each butterfly overwrites the two metrics it read. Metrics are 5 bits, normalised every symbol, and never saturate, so streams can run without limit.
+- The 24 x 64 survivor bits are stored in latches. The traceback of a symbol runs while the next one is swept.
 - Decoded bits come out in order: output bit k is information bit k.
-- After reset, output starts once the decoder has seen about D symbols. To push out the last bits of a frame, send D - 1 = 31 extra zero symbols after it.
+- After reset, the first bit comes out after 30 symbols, and N symbols give N - 29 bits. The bit of the last symbol is out 59 clocks after that symbol was taken. To push out the last bits of a frame, send 29 extra symbols after it.
 
-**Symbol format.** Each received symbol is two hard bits:
+**Soft input.** For each code bit the host gives the hard decision and a doubt: 0 = sure, 1, 2, 3 = no idea (an erasure). A disagreeing bit costs 3 - doubt. With a received sample y scaled so that the noiseless signal is +1 or -1, doubt = 3 - min(round(|y| / 0.4), 3) is close to the best 3-bit quantiser. In simulation of this decoder, soft input needs about 4.5 dB Eb/N0 for a bit error rate of 1e-5, against about 6.5 dB for the hard-decision first version. Leave the doubts at 0 for hard decisions.
 
-- `sym[1]` = c0 = CCSDS G1 (171): u(n) ^ u(n-1) ^ u(n-2) ^ u(n-3) ^ u(n-6);
-- `sym[0]` = c1 = CCSDS G2 (133): u(n) ^ u(n-2) ^ u(n-3) ^ u(n-5) ^ u(n-6), not inverted;
+**Symbol format.** Each received symbol is two bits:
+
+- C1 = CCSDS G1 (171): u(n) ^ u(n-1) ^ u(n-2) ^ u(n-3) ^ u(n-6);
+- C2 = CCSDS G2 (133): u(n) ^ u(n-2) ^ u(n-3) ^ u(n-5) ^ u(n-6);
 - u(n) is the newest input bit. The encoder starts from the all-zero state.
 
-This is the code a CCSDS transmitter sends, including this chip's own transmitter, so its rate-1/2 output decodes directly once G2 is un-inverted.
-- **NASA-DSN (Voyager) convention:** same polynomials, but it sends 133 inverted first. Swap the two symbols and undo the inversion.
+CCSDS sends C2 inverted at rate 1/2. The receive option "C2 inverted" undoes that on chip, so this chip's own transmitter output, or any CCSDS rate-1/2 stream, decodes directly.
+- **NASA-DSN (Voyager) convention:** same polynomials, but it sends 133 inverted first. Swap the two symbols and set "C2 inverted".
 - **libfec** (`sr = (sr << 1) | bit`) uses the masks 0x4f (V27POLYB) and 0x6d (V27POLYA).
-- **RTL parameters:** the decoder counts tap i as the input i symbols ago, so `project.v` writes the generators as `G0_OCT = 'o117` and `G1_OCT = 'o155`.
+- **RTL parameters:** the decoder counts tap i as the input i symbols ago, so the RTL writes the generators as `G0_OCT = 'o117` and `G1_OCT = 'o155`.
 
 **force_state0** (`ui_in[3]`, decoder modes): while high, traceback starts from state 0 instead of the best-metric state. Hold it high while flushing a frame that ends in 6 zero tail bits.
+
+**Metric growth** (`uo_out[7:6]`): how much the best path metric grew in the last symbol, 0 to 3, held for a symbol time. It is 0 on a clean stream and grows with the noise: a link-quality signal for the host.
+
+#### Receive options
+
+The decoder reads its options from `uio[7:4]` on every clock while the receive path is held in reset: while `rst_n` is low or `ui_in[6]` is high, and for two clocks after. Hold them until ready (`uo_out[2]`, or `uo_out[0]` in Mode 1) rises; after that `uio` is free for data.
+
+| Pin | Option |
+|---|---|
+| `uio[6:4]` | rate code: 0 = 1/2, 1 = 2/3, 2 = 3/4, 3 = 5/6, 4 = 7/8 (CCSDS 131.0-B table 3-1); 5 and 6 = 1/2; 7 = self-test |
+| `uio[7]` | C2 inverted (CCSDS rate 1/2) |
+
+**Punctured rates.** At rate 2/3 and above some bit times carry only one channel symbol. Give it on the upper pin (`ui_in[2]`, doubt on `uio[3:2]`); the other symbol of that bit time is ignored. The puncture pattern starts at the first symbol after reset. A receiver that does not know the phase can try each one: the metric growth output stays lowest for the right one. A decision depth of 30 is short for the punctured codes: in simulation it costs about 0.35 dB at rate 2/3 against a very long traceback, and more at the higher rates.
 
 #### Mode 0: raw symbols (`ui_in[7]` = 0)
 
 | Pin | Function |
 |---|---|
-| `ui_in[2:1]` | symbol {c0, c1} |
+| `ui_in[2]` | C1, or the one symbol of a punctured bit time |
+| `ui_in[1]` | C2 |
+| `uio[3:2]` | doubt of `ui_in[2]` (0 = sure ... 3 = erased) |
+| `uio[1:0]` | doubt of `ui_in[1]` |
 | `ui_in[0]` | symbol valid; taken on a rising clock edge while `uo_out[2]` is high |
 | `uo_out[2]` | rx_sym_ready |
 | `uo_out[0]` | decoded bit valid (one-cycle pulse) |
 | `uo_out[1]` | decoded bit |
+| `uo_out[7:6]` | metric growth of the last symbol |
 
 #### Mode 1: byte batch (`ui_in[7]` = 1)
 
+Hard decisions only; the receive options apply as in Mode 0.
+
 **Input.**
-- Each input byte on `uio[7:0]` carries 4 symbols. The first in time is in bits [1:0], then [3:2], [5:4] and [7:6].
+- Each input byte on `uio[7:0]` carries 4 symbols {C1, C2}. The first in time is in bits [1:0], then [3:2], [5:4] and [7:6]. In a punctured bit time the one symbol goes in the upper bit of its pair.
 - Pulse `ui_in[0]` (byte valid) for one clock while `uo_out[0]` (byte_in_ready) is high.
 
 **Output.**
@@ -64,8 +87,16 @@ This is the code a CCSDS transmitter sends, including this chip's own transmitte
   2. Read `uio[7:0]`.
   3. Pulse `ui_in[4]` (read_ack).
   4. Drop read_en before writing the next input byte.
-- The packer holds one byte. Read it before the next 8 bits are decoded (about 540 clocks).
+- The packer holds one byte. Read it before the next 8 bits are decoded (about 270 clocks).
 - `uo_out[3]` is busy.
+
+#### Self-test (rate code 7)
+
+The chip feeds its decoder from its own source: a PRBS-15 stream (b(n) = b(n-14) ^ b(n-15)) through the convolutional encoder. A checker tests every decoded bit against the same recurrence.
+- The host only paces it: hold `ui_in[0]` high (or pulse it), with `ui_in[7]` = 0.
+- `ui_in[2:1]` flip C1 and C2 on their way to the decoder, to show errors being corrected. `uio[3:0]` give doubts as in Mode 0.
+- `uo_out[5]` = pass: high after 1023 decoded bits without a mismatch, until the first one. `uo_out[3]` = fail, sticky until reset. `uo_out[4]` pulses on each mismatch. Decoded bits also come out on `uo_out[1:0]` as in Mode 0.
+- With clean input, pass rises about 36,000 clocks after reset (2.1 ms at 16.7 MHz). A flip lands on a symbol when it is high at the clock edge that takes the symbol. A few flipped bits spread out are corrected and pass stays high; a burst fails.
 
 ### Transmitter (`ui_in[6]` = 1)
 
@@ -82,7 +113,7 @@ This is the code a CCSDS transmitter sends, including this chip's own transmitte
 **Input.** Data bytes go in on `uio[7:0]`, MSB first on air.
 - `ui_in[0]` = byte valid; a byte is taken on a clock edge while `uo_out[0]` (byte_in_ready) is high.
 - Flag the first byte of each frame with `ui_in[1]`. The sync marker 0x1ACFFC1D is sent ahead of it, not randomized.
-- During the Reed-Solomon parity, byte_in_ready stays low.
+- With Reed-Solomon on, the chip takes at most one data byte per 34 clocks, and byte_in_ready stays low during the parity.
 
 **Output.** One bit time per transfer.
 - `uo_out[1]` = symbol valid; the host accepts with `ui_in[4]` (symbol ready).
@@ -91,29 +122,43 @@ This is the code a CCSDS transmitter sends, including this chip's own transmitte
 - `uo_out[4]` marks the first symbol of each sync marker.
 - The convolutional encoder state runs on across frames.
 
-**Shared hardware.** The transmitter keeps its Reed-Solomon parity in one of the decoder's path-metric banks. So the decoder, unpacker and packer are held in reset while `ui_in[6]` is high, and a decode does not carry on across transmit mode.
-- After `ui_in[6]` falls, the receive path restarts as after `rst_n`.
-- It shows not-ready (and busy in Mode 1) for two more clock edges, so a host must wait for ready before sending.
+**Shared hardware.** The transmitter keeps its Reed-Solomon parity in the decoder's path-metric memory. So the receive path is held in reset while `ui_in[6]` is high, and a decode does not carry on across transmit mode.
+- After `ui_in[6]` falls, the receive path restarts as after `rst_n`, and reads its options from `uio[7:4]` until it shows ready (see Receive options): put them there when dropping `ui_in[6]`.
 
 ### Pin timing
 
-- **Inputs:** the inputs have no synchronizers. Change them on the falling clock edge, or at least 5 ns after the rising edge and at least 15 ns before the next one.
-- **Outputs:** they settle up to about 25 ns after the rising clock edge (slow corner, at the project pins; add the TT mux delay). Sample them just before the next rising edge.
-- **Reset:** after `rst_n` rises, as after `ui_in[6]` falls, the receive path stays in reset for two more rising edges and shows not-ready. Wait for ready (`uo_out[2]`, or `uo_out[0]` in Mode 1) before sending.
+Measured on the routed designs (static timing, at the project pins, before the Tiny Tapeout multiplexer):
+
+| | GF180, 60 ns clock | Sky130, 20 ns clock |
+|---|---|---|
+| Inputs: setup before the rising clock edge (slow corner) | 19 ns | 6 ns |
+| Inputs: hold after the rising edge (fast corner) | 0.4 ns | 0.9 ns |
+| Outputs: settled after the rising edge (slow corner) | 20 ns | 7 ns |
+| Outputs: unchanged after the rising edge (fast corner) | 2 ns | 0.8 ns |
+| Input to output, combinational (slow corner) | 13 ns | 4 ns |
+
+- Both builds meet timing at every corner at these clocks; at the typical corner (25 C) the GF180 build has 15 ns of setup margin and the Sky130 build 6 ns.
+- The inputs have no synchronizers. Change them on the falling clock edge, and sample the outputs just before the next rising edge; add the multiplexer's delay to the figures above.
+- **Reset:** after `rst_n` rises, as after `ui_in[6]` falls, the receive path stays in reset for two more rising edges and shows not-ready. Wait for ready before sending.
 - **Transmitter reset:** the transmitter resets, and latches the rate code from `uio[2:0]`, on rising clock edges while `ui_in[6]` is low or `rst_n` is low. Give it at least one rising edge in that state before raising `ui_in[6]`. A reset pulse with the clock stopped does not reach it.
-- **Supply:** the core runs from 3.3 V.
 
 ## How to test
 
-All interfaces are plain valid/ready handshakes on the TT pins. A microcontroller (such as the RP2040 on the TT demo board) or an FPGA can drive them at any clock up to 14.3 MHz.
+All interfaces are plain valid/ready handshakes on the TT pins. A microcontroller (such as the RP2040 on the TT demo board) or an FPGA can drive them.
+
+**Self-test first.** It needs no data.
+1. Set `uio[6:4]` = 7 (rate code 7), `ui_in` = 0, and pulse `rst_n` low.
+2. Wait for `uo_out[2]` (ready), then raise `ui_in[0]` and leave it high.
+3. After about 36,000 clocks `uo_out[5]` (pass) rises and `uo_out[3]` (fail) stays low.
+4. Raise `ui_in[2]` for 34 clocks (one symbol time) about once every 40 symbols: each time one code bit is flipped, the decoder corrects it, `uo_out[4]` stays quiet and pass stays high. Raise `ui_in[2:1]` together for about 500 clocks (14 symbols): that burst is too long to correct, and fail rises.
 
 **Decoder, Mode 0.**
-1. Set `ui_in[7:6]` = 00 and pulse `rst_n` low.
+1. Set `ui_in[7:6]` = 00 and the receive options on `uio[7:4]` (0 for rate 1/2, C2 not inverted), and pulse `rst_n` low. Keep the options until `uo_out[2]` rises.
 2. Encode some bits with the convolutional encoder described above, and append 6 zero tail bits.
-3. For each symbol: wait for `uo_out[2]`, put the symbol on `ui_in[2:1]`, and raise `ui_in[0]` for one clock.
-4. Send 31 zero symbols to flush.
-5. Record `uo_out[1]` on every clock where `uo_out[0]` is high, until 94 clocks after the last symbol was taken. The bits match the input.
-6. Flip a few coded bits, at most a couple in any 30-symbol window: they are corrected.
+3. For each symbol: wait for `uo_out[2]`, put the symbol on `ui_in[2:1]` and its doubts on `uio[3:0]` (0 for hard decisions), and raise `ui_in[0]` for one clock.
+4. Send 29 zero symbols to flush.
+5. Record `uo_out[1]` on every clock where `uo_out[0]` is high, until 59 clocks after the last symbol was taken. The bits match the input.
+6. Flip a few coded bits, at most a couple in any 30-symbol window: they are corrected. Mark a flipped bit with doubt 3 (an erasure), and about twice as many can be corrected.
 
 **Decoder, Mode 1.** Same stream, packed 4 symbols per byte as above. Write bytes when byte_in_ready is high; read output bytes with read_en / read_ack. Hold `ui_in[3]` high for the frame so that the tail-terminated traceback starts from state 0.
 
@@ -123,7 +168,7 @@ All interfaces are plain valid/ready handshakes on the TT pins. A microcontrolle
 3. Collect symbols with `ui_in[4]` held high.
 4. Compare with a software CCSDS encoder, such as gr-satellites. The repository's cocotb tests (`test/test_ccsds.py`) do exactly this, Reed-Solomon vectors included.
 
-**Loopback.** At rate 1/2 the captured transmitter output can be fed back to the decoder in Mode 0. Invert G2, so that `ui_in[2]` = `uo_out[3]` and `ui_in[1]` = NOT `uo_out[2]`, then undo the randomizer in software. Capture first, then switch modes: the chip transmits and decodes at different times.
+**Loopback.** The captured transmitter output can be fed back to the decoder in Mode 0 at the same rate, with "C2 inverted" set for rate 1/2, then the randomizer undone in software. Capture first, then switch modes: the chip transmits and decodes at different times.
 
 ## External hardware
 

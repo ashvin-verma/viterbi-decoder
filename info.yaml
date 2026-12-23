@@ -1,11 +1,11 @@
 # Tiny Tapeout project information
 project:
-  title:        "Voyager-code Viterbi decoder + CCSDS transmitter"      # Project title
+  title:        "Soft-decision Voyager-code Viterbi decoder + CCSDS transmitter"      # Project title
   author:       "Ashvin Verma"      # Your name
   discord:      "ashverma"      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "Decodes Voyager's K=7 rate-1/2 (171/133) convolutional code, and transmits it CCSDS-style with the RS(255,223) outer code Voyager 2 used at Uranus and Neptune: sync marker, randomizer, puncturing"      # One line description of what your project does
+  description:  "Decodes Voyager's K=7 (171/133) convolutional code with 3-bit soft input and the CCSDS punctured rates, and transmits it CCSDS-style with the RS(255,223) outer code Voyager 2 used at Uranus and Neptune; built-in self-test"      # One line description of what your project does
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
-  clock_hz:     14285714       # Clock frequency in Hz (or 0 if not applicable)
+  clock_hz:     16666667       # Clock frequency in Hz (or 0 if not applicable)
 
   # How many tiles your design occupies? A single tile is about 167x108 uM.
   tiles: "2x2"          # Valid values: 1x1, 1x2, 2x2, 3x2, 4x2, 6x2 or 8x2
@@ -35,34 +35,34 @@ project:
 # This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
 pinout:
   # Inputs
-  ui[0]: "M0:rx_sym_valid / M1:byte_valid / TX:byte_valid"
-  ui[1]: "M0:rx_sym[0] (C2) / TX:first byte of frame"
-  ui[2]: "M0:rx_sym[1] / TX:randomizer on"
+  ui[0]: "M0:rx_sym_valid / M1:byte_valid / self-test: pace / TX:byte_valid"
+  ui[1]: "M0:C2 / self-test: flip C2 / TX:first byte of frame"
+  ui[2]: "M0:C1, or the one symbol of a punctured bit time / self-test: flip C1 / TX:randomizer on"
   ui[3]: "force_state0 (decoder) / RS(255,223) enable (TX)"
   ui[4]: "M1:read_ack / TX:sym_ready"
-  ui[5]: "M1:read_en (uio drives output byte) / TX: conv bypass"
+  ui[5]: "M1:read_en (uio drives output byte) / TX:conv bypass"
   ui[6]: "TX: CCSDS transmitter on (decoder in reset until 2 clocks after it falls)"
   ui[7]: "mode_sel (0=raw, 1=byte batch)"
 
   # Outputs
-  uo[0]: "M0:dec_bit_valid / M1,TX:byte_in_ready"
-  uo[1]: "M0:dec_bit / M1:byte_out_valid / TX:sym_valid"
+  uo[0]: "M0,self-test:dec_bit_valid / M1,TX:byte_in_ready"
+  uo[1]: "M0,self-test:dec_bit / M1:byte_out_valid / TX:sym_valid"
   uo[2]: "rx_sym_ready / TX:C2 (G2)"
-  uo[3]: "M1:busy / TX:C1 (G1), or the single symbol"
-  uo[4]: "M1:done / TX:first symbol of ASM"
-  uo[5]: "TX: single symbol (punctured)"
+  uo[3]: "M1:busy / self-test:fail / TX:C1 (G1), or the single symbol"
+  uo[4]: "M1:done / self-test:mismatch / TX:first symbol of ASM"
+  uo[5]: "self-test:pass / TX:single symbol (punctured)"
   uo[6]: "metric growth of the last symbol [0]"
   uo[7]: "metric growth of the last symbol [1]"
 
   # Bidirectional pins
-  uio[0]: "M1:data_io[0] / TX: data[0], rate code[0] while TX off"
-  uio[1]: "M1:data_io[1] / TX: data[1], rate code[1] while TX off"
-  uio[2]: "M1:data_io[2] / TX: data[2], rate code[2] while TX off"
-  uio[3]: "M1:data_io[3]"
-  uio[4]: "M1:data_io[4]"
-  uio[5]: "M1:data_io[5]"
-  uio[6]: "M1:data_io[6]"
-  uio[7]: "M1:data_io[7]"
+  uio[0]: "M0:doubt of C2 [0] / M1:data[0] / TX:data[0], rate code[0] while TX off"
+  uio[1]: "M0:doubt of C2 [1] / M1:data[1] / TX:data[1], rate code[1] while TX off"
+  uio[2]: "M0:doubt of C1 [0] / M1:data[2] / TX:data[2], rate code[2] while TX off"
+  uio[3]: "M0:doubt of C1 [1] / M1:data[3] / TX:data[3]"
+  uio[4]: "rx rate code[0] in reset / M1:data[4] / TX:data[4]"
+  uio[5]: "rx rate code[1] in reset / M1:data[5] / TX:data[5]"
+  uio[6]: "rx rate code[2] in reset (7 = self-test) / M1:data[6] / TX:data[6]"
+  uio[7]: "rx C2 inverted in reset / M1:data[7] / TX:data[7]"
 
 # Do not change!
 yaml_version: 6
