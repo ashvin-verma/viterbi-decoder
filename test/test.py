@@ -1293,7 +1293,7 @@ async def test_long_stream_metric_overflow(dut):
     assert tail < 0.05 * seg, f"Tail decoded {tail}/{seg} wrong: path metrics overflowed?"
 
 
-@vtest()
+@vtest(gl=True)
 async def test_continuous_streaming_no_reset(dut):
     """Send 10 frames back-to-back WITHOUT reset between them.
 
@@ -1699,7 +1699,7 @@ async def _txrx_mode1(dut, use_rst, tx_clocks=None):
 _M1_AFTER_TX = [(0, 0, 1), (0, 0, 1), (1, 1, 0)]
 
 
-@vtest()
+@vtest(gl=True)
 async def test_tx_excursion_mode1_partial_byte(dut):
     """Mode 1 with decoded bits left in the packer and symbols left in the
     unpacker: a Reed-Solomon frame through the transmitter, then a frame with

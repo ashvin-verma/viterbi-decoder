@@ -422,7 +422,7 @@ async def test_second_bit_inverted(dut):
     dut._log.info(f"C2 inverted: clean with uio_in[7], {e} of {n} bits wrong without")
 
 
-@vtest()
+@vtest(gl=True)
 async def test_mode1_with_options(dut):
     """Mode 1 (bytes of four symbol pairs) goes through the same depuncturer:
     rate 3/4 with C2 inverted, hard decisions, clean. The bytes read back are
@@ -832,7 +832,7 @@ async def test_shared_memory_tx_rx_tx(dut):
     dut._log.info("decoder, transmitter (RS), decoder, transmitter (RS) on one memory, no reset: all as the reference")
 
 
-@vtest()
+@vtest(gl=True)
 async def test_tx_cut_short_then_rx(dut):
     """ui_in[6] dropped while the transmitter is folding a byte into the
     parity (its write pulses running), with the decoder's first symbol already
@@ -870,7 +870,7 @@ async def test_tx_cut_short_then_rx(dut):
     dut._log.info(f"transmitter cut off at {len(cuts)} points of a parity update: the decode after it is the reference's")
 
 
-@vtest()
+@vtest(gl=True)
 async def test_tx_first_byte_at_once(dut):
     """The other way round: the decoder is cut off in mid-sweep and a byte is
     at the transmitter's input from the clock ui_in[6] rises, without the sync
