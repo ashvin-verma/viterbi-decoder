@@ -9,7 +9,7 @@
 // for any ROWS >= M + NDEC. The rows need not be a multiple of M: the row
 // number is then a counter of its own. If they are, the rows are numbered
 // {q, p} with p the core's rotation counter, as in surv_mem, which saves the
-// low digit's flops and decoders (0.9k um2 on GF180).
+// low digit's flops and decoders (6 flops at K = 7).
 //
 // Addresses and decisions are the core's (see viterbi_core_ip, pm_mem,
 // acs_bfly): a state lives at its address rotated by the symbol number, a
