@@ -44,7 +44,7 @@ def decode(rx, doubt, K, ROWS, NDEC, MAG, init, tie0=False):
 if __name__ == '__main__':
     pre, K, ROWS, NDEC, kind, N, seed, mode = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], int(sys.argv[6]), int(sys.argv[7]), sys.argv[8]
     rng = np.random.default_rng(seed); MAG = 3 if kind == 'soft' else 1
-    SP = {5: 5, 7: 8, 9: 10}.get(K, 2 * (K - 1)); W = int(np.ceil(np.log2((SP + 1) * MAG + 1))); init = 1 << (W - 1)
+    SP = {5: 5, 7: 8, 9: 10}.get(K, 2 * (K - 1) + 1); W = int(np.ceil(np.log2(SP * MAG + 1))); init = 1 << (W - 1)
     bits = rng.integers(0, 2, N); tx = ipm.encode(bits, K)
     if mode == 'clean': rx = tx.copy(); doubt = np.zeros_like(tx)
     elif mode == 'random':

@@ -2,7 +2,7 @@
 # usage: run_cells.sh   (in WSL)   the builds that instantiate library cells, against the model
 cd "$(dirname "$0")" || exit 1
 source /mnt/c/Users/ashvi/Documents/viterbi-decoder/.venv/bin/activate
-W=/tmp/ip_tb_cells; mkdir -p $W; S=../../src
+W=${WORK:-/tmp/ip_tb_cells_pmw}; mkdir -p $W; S=../../src
 F="tb_ip.v $S/vit_tech.v $S/pm_mem.v $S/acs_bfly.v $S/surv_array.v $S/surv_unit.v $S/viterbi_core_ip.v"
 TOP=r33                         # the rows and packing project_v2.v builds by default (33 rows, PACK = 2)
 fail=0; cnt=0

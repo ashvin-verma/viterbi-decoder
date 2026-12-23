@@ -24,7 +24,8 @@ module tt_um_ashvin_viterbi2 #(
                                      // most a traceback a symbol can read (K = 7: 34 clocks a symbol)
     parameter PACK = 2,              // survivor rows of 56 bits instead of 64 at K = 7 (surv_unit)
     parameter G0_OCT = 'o117,        // CCSDS 171/133 in the core's tap order
-    parameter G1_OCT = 'o155
+    parameter G1_OCT = 'o155,
+    parameter PMW = 4                // metric bits, saturating (0: full range, 5 bits at K = 7)
 ) (
     input  wire [7:0] ui_in,
     output wire [7:0] uo_out,
@@ -86,7 +87,7 @@ module tt_um_ashvin_viterbi2 #(
   wire       par_run;
   wire [7:0] par_rd, par_wr;
 
-  viterbi_core_ip #(.K(K), .ROWS(ROWS), .PACK(PACK), .G0_OCT(G0_OCT), .G1_OCT(G1_OCT), .DOUBTW(2), .LEND(TX_MEM)) u_core (
+  viterbi_core_ip #(.K(K), .ROWS(ROWS), .PACK(PACK), .G0_OCT(G0_OCT), .G1_OCT(G1_OCT), .DOUBTW(2), .PMW(PMW), .LEND(TX_MEM)) u_core (
     .clk(clk), .rst(rx_hold),
     .rx_sym_valid(core_valid), .rx_sym_ready(core_ready),
     .rx_sym(core_sym), .rx_doubt(core_doubt),
@@ -128,7 +129,9 @@ module tt_um_ashvin_viterbi2 #(
   );
 
   wire [1:0] raw_sym   = bist ? bist_sym : mode ? unp_sym : ui_in[2:1];
-  wire [3:0] raw_doubt = mode ? 4'd0    : uio_in[3:0];
+  // Hard bits of Mode 1 enter with a doubt of 1, all alike: then 4-bit metrics decode them exactly as wide
+  // ones do. With a doubt of 0 they would saturate at five errors (0.3 % more bit errors).
+  wire [3:0] raw_doubt = mode ? 4'b0101 : uio_in[3:0];
   assign core_valid    = tx ? 1'b0 : mode ? unp_sym_valid : ui_in[0];
   vit_depunc #(.DW(2)) u_dep (
     .clk(clk), .rst(rx_hold), .rate(rx_rate), .g2_inv(rx_g2inv),
