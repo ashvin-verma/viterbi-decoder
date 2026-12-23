@@ -924,6 +924,39 @@ async def test_tx_first_byte_at_once(dut):
                   f"sweep: as the reference")
 
 
+@vtest(gl=True)
+async def test_reset_at_every_clock(dut):
+    """The core's reset is asynchronous. Let it fall at every clock of a
+    symbol: as rst_n right after a rising edge, where a write pulse starts, and
+    as ui_in[6] right after a falling edge, where one ends. The word selects
+    move under the running pulse, so any word may be written; the decode that
+    follows is the reference's all the same."""
+    tx._clock(dut)
+    rng = np.random.default_rng(151)
+    n = 12
+    await base._reset(dut)
+    for cut in range(2 * SYM_CLOCKS):
+        by_tx = cut % 2 == 1
+        if GL_TEST and cut // 2 % 2 == by_tx:
+            continue                             # half of them
+        # noise, so that the memories hold something, then a symbol to cut
+        await run_stream(dut, [(int(rng.integers(4)), 0) for _ in range(3)])
+        dut.ui_in.value = 1 | int(rng.integers(4)) << 1
+        await ClockCycles(dut.clk, 1 + cut // 2)
+        if by_tx:
+            await FallingEdge(dut.clk)
+            dut.ui_in.value = 1 << 6
+        else:
+            dut.rst_n.value = 0
+            dut.ui_in.value = 0
+        await ClockCycles(dut.clk, 3)
+        hard, doubt = awgn(code_bits(rng.integers(0, 2, n)), 2.0, rng)
+        await _leave_tx(dut)                     # both resets off, ready two clocks later
+        await check_stream(dut, f"{'ui_in[6]' if by_tx else 'rst_n'} {cut // 2} clocks into a symbol",
+                           Stream(hard, doubt), reset=False)
+    dut._log.info("reset at every clock of a symbol: the decode after it is the reference's")
+
+
 # ===========================================================================
 # The chip's own transmitter into its own decoder
 # ===========================================================================

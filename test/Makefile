@@ -83,7 +83,7 @@ else ifeq ($(PDK),gf180mcuD)
 # GF180MCU PDK
 COMPILE_ARGS    += -DUSE_POWER_PINS
 VERILOG_SOURCES += $(PDK_ROOT)/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/verilog/primitives.v
-VERILOG_SOURCES += $(PDK_ROOT)/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/verilog/gf180mcu_fd_sc_mcu7t5v0.v
+VERILOG_SOURCES += $(SIM_BUILD)/gf180_cells.v
 else
 # Sky130 PDK
 COMPILE_ARGS    += -DUSE_POWER_PINS
@@ -111,7 +111,7 @@ COMPILE_ARGS += -DVITERBI_GF180
 ifeq ($(CELL_MODELS),pdk)
 COMPILE_ARGS    += -DFUNCTIONAL
 VERILOG_SOURCES += $(PDK_ROOT)/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/verilog/primitives.v
-VERILOG_SOURCES += $(PDK_ROOT)/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/verilog/gf180mcu_fd_sc_mcu7t5v0.v
+VERILOG_SOURCES += $(SIM_BUILD)/gf180_cells.v
 else
 VERILOG_SOURCES += $(PWD)/gf180_gate_model.v
 endif
@@ -180,3 +180,13 @@ endif
 
 # include cocotb's make rules to take care of the simulator setup
 include $(shell cocotb-config --makefiles)/Makefile.sim
+
+# The PDK's GF180 cells with one change: 10 ps of inertial delay on the mux2.
+# The storage bits are mux2 cells with their output fed back, and the PDK's
+# functional models have no delay at all: a zero-width pulse on a select, which
+# an asynchronous reset can make, would run round the loop for ever and hang
+# the simulation (see gf180_gate_model.v). If the text to change is not there,
+# the file is used as it is.
+$(SIM_BUILD)/gf180_cells.v: $(PDK_ROOT)/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu7t5v0/verilog/gf180mcu_fd_sc_mcu7t5v0.v | $(SIM_BUILD)
+	sed '/^module gf180mcu_fd_sc_mcu7t5v0__mux2_func/,/^endmodule/ s/^\([[:space:]]*or\)[[:space:]]\{1,\}\(MGM_BG_[0-9]*[[:space:]]*([[:space:]]*Z,\)/\1 #0.01 \2/' $< > $@
+	@grep -q '#0.01 MGM_BG' $@ || echo "WARNING: no mux2_func output gate found in $<: mux2 cells simulated without delay"

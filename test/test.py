@@ -972,7 +972,7 @@ async def test_mode1_noiseless_roundtrip(dut):
     dut._log.info("Mode 1 noiseless roundtrip PASSED")
 
 
-@vtest()
+@vtest(gl=True)
 async def test_mode1_back_to_back(dut):
     """Mode 1 byte batch: 3 frames with reset between each, all decode clean."""
     clock = Clock(dut.clk, 10, unit="ns")
