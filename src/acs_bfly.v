@@ -15,12 +15,16 @@
 // delta is the minimum over all metrics being read; it is subtracted from
 // everything written. The minimum itself follows a branch of cost at most
 // (bm_e + bm_n)/2, so delta never needs more bits than one soft magnitude.
-// A winner is never less than delta, so nothing goes below 0; the user picks W
-// so that nothing goes above (see viterbi_core_ip).
+// A winner is never less than delta, so nothing goes below 0. SAT = 0: the user
+// picks W so that nothing goes above. SAT = 1: a result of 2^W or more is
+// written as 2^W - 1 (see viterbi_core_ip for what that costs). It must happen
+// here, before the result flops: the latch memory wants its data from flops,
+// and the all-ones word is never mistaken for a minimum.
 module acs_bfly #(
     parameter int W  = 5,    // metric
     parameter int BW = 3,    // branch cost
-    parameter int DW = 2     // delta
+    parameter int DW = 2,    // delta
+    parameter bit SAT = 1'b0 // saturate at 2^W - 1; needs 2^W >= 2 * (largest delta)
 ) (
     input  wire [W-1:0]  pm0,
     input  wire [W-1:0]  pm1,
@@ -37,11 +41,14 @@ module acs_bfly #(
   assign dec0 = diff < lim;
   assign dec1 = diff > -lim;
 
-  // branch cost less delta, modulo 2^W: the sum with the metric is in range
-  wire [W-1:0] add_e = W'(bm_e) - W'(delta);
-  wire [W-1:0] add_n = W'(bm_n) - W'(delta);
-  assign nx0 = (dec0 ? pm1 : pm0) + (dec0 ? add_n : add_e);
-  assign nx1 = (dec1 ? pm0 : pm1) + (dec1 ? add_n : add_e);
+  // branch cost less delta, modulo 2^(W+1). The sum is 0 .. 2^W - 1 + 2 * MAG,
+  // less than 2^(W+1), so its bit W alone says that it does not fit.
+  wire [W:0] add_e = (W+1)'(bm_e) - (W+1)'(delta);
+  wire [W:0] add_n = (W+1)'(bm_n) - (W+1)'(delta);
+  wire [W:0] sum0  = {1'b0, dec0 ? pm1 : pm0} + (dec0 ? add_n : add_e);
+  wire [W:0] sum1  = {1'b0, dec1 ? pm0 : pm1} + (dec1 ? add_n : add_e);
+  assign nx0 = sum0[W-1:0] | {W{SAT & sum0[W]}};
+  assign nx1 = sum1[W-1:0] | {W{SAT & sum1[W]}};
 endmodule
 
 `default_nettype wire
