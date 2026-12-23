@@ -22,7 +22,7 @@
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
-  "CLOCK_PERIOD": 70,
+  "CLOCK_PERIOD": 60,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "//": "GRT 0.15: at 0.05 the worst hold paths were Q->D shifts between clock-tree",

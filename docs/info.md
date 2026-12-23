@@ -24,7 +24,7 @@ This is the second version of the design. The first, with a hard-decision decode
 ### Decoder
 
 - 64 states, 3-bit soft input (a hard bit and a 2-bit doubt per code bit), decision depth 30 symbols.
-- One add-compare-select unit does one butterfly (two states) per clock: 34 clocks per received symbol, and each symbol yields one decoded bit. That is 420 kbit/s at 14.3 MHz (GF180 build) and 1.18 Mbit/s at 40 MHz (Sky130 build).
+- One add-compare-select unit does one butterfly (two states) per clock: 34 clocks per received symbol, and each symbol yields one decoded bit. That is 490 kbit/s at 16.7 MHz (GF180 build) and 1.47 Mbit/s at 50 MHz (Sky130 build), the clocks both builds are signed off at.
 - The path metrics are kept in latches, one copy, updated in place: each butterfly overwrites the two metrics it read. Metrics are 5 bits, normalised every symbol, and never saturate, so streams can run without limit.
 - The 24 x 64 survivor bits are stored in latches. The traceback of a symbol runs while the next one is swept.
 - Decoded bits come out in order: output bit k is information bit k.
@@ -96,7 +96,7 @@ The chip feeds its decoder from its own source: a PRBS-15 stream (b(n) = b(n-14)
 - The host only paces it: hold `ui_in[0]` high (or pulse it), with `ui_in[7]` = 0.
 - `ui_in[2:1]` flip C1 and C2 on their way to the decoder, to show errors being corrected. `uio[3:0]` give doubts as in Mode 0.
 - `uo_out[5]` = pass: high after 1023 decoded bits without a mismatch, until the first one. `uo_out[3]` = fail, sticky until reset. `uo_out[4]` pulses on each mismatch. Decoded bits also come out on `uo_out[1:0]` as in Mode 0.
-- With clean input, pass rises about 36,000 clocks after reset (2.5 ms at 14.3 MHz). A flip lands on a symbol when it is high at the clock edge that takes the symbol. A few flipped bits spread out are corrected and pass stays high; a burst fails.
+- With clean input, pass rises about 36,000 clocks after reset (2.1 ms at 16.7 MHz). A flip lands on a symbol when it is high at the clock edge that takes the symbol. A few flipped bits spread out are corrected and pass stays high; a burst fails.
 
 ### Transmitter (`ui_in[6]` = 1)
 
@@ -129,7 +129,7 @@ The chip feeds its decoder from its own source: a PRBS-15 stream (b(n) = b(n-14)
 
 Measured on the routed designs (static timing, at the project pins, before the Tiny Tapeout multiplexer):
 
-| | GF180, 70 ns clock | Sky130, 25 ns clock |
+| | GF180, 60 ns clock | Sky130, 20 ns clock |
 |---|---|---|
 | Inputs: setup before the rising clock edge (slow corner) | 19 ns | 6 ns |
 | Inputs: hold after the rising edge (fast corner) | 0.4 ns | 0.9 ns |
@@ -137,6 +137,7 @@ Measured on the routed designs (static timing, at the project pins, before the T
 | Outputs: unchanged after the rising edge (fast corner) | 2 ns | 0.8 ns |
 | Input to output, combinational (slow corner) | 13 ns | 4 ns |
 
+- Both builds meet timing at every corner at these clocks; at the typical corner (25 C) the GF180 build has 15 ns of setup margin and the Sky130 build 6 ns.
 - The inputs have no synchronizers. Change them on the falling clock edge, and sample the outputs just before the next rising edge; add the multiplexer's delay to the figures above.
 - **Reset:** after `rst_n` rises, as after `ui_in[6]` falls, the receive path stays in reset for two more rising edges and shows not-ready. Wait for ready before sending.
 - **Transmitter reset:** the transmitter resets, and latches the rate code from `uio[2:0]`, on rising clock edges while `ui_in[6]` is low or `rst_n` is low. Give it at least one rising edge in that state before raising `ui_in[6]`. A reset pulse with the clock stopped does not reach it.
