@@ -16,7 +16,10 @@ START = {"soft": {12: 2.5, 23: 3.0, 34: 3.5, 56: 4.25, 78: 4.75}, "hard": {12: 4
 SPAN = 6.0
 DEPTHS = "16,20,24,28,32,40,48,64,96,128"
 FLOOR = 2.5e-6          # below this an entry is done
-NMIN, NMAX = 3e7, {"soft": 5e8, "hard": 1e9}
+# BER_NMAX_SCALE < 1 cuts the largest runs (the machine is shared): 0.3 still
+# gives about 1500 errors at BER 1e-5, +-0.02 dB.
+SCALE = float(os.environ.get("BER_NMAX_SCALE", "1"))
+NMIN, NMAX = 3e7, {"soft": 5e8 * SCALE, "hard": 1e9 * SCALE}
 
 
 def cfgs(group, r):
