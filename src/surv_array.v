@@ -46,7 +46,7 @@ module surv_array #(
     parameter int ROWS = 24,
     parameter int W    = 64,
     parameter int NL   = 8,                              // radix of the low digit
-    parameter int SEG_W = 8,                             // most bits on one enable driver
+    parameter int SEG_W = 12,                            // most bits on one enable driver
     parameter int SEG_R = 14,                            // most bits on one read-select driver
     parameter int SEG_D = 36,                            // most rows on one driver of a data bit
     parameter int LW   = (NL > 1) ? $clog2(NL) : 1,

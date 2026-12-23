@@ -152,7 +152,7 @@ module vit_word #(
         localparam int LO = s * (W / NP) + ((s < W % NP) ? s : (W % NP));
         localparam int SW = W / NP + ((s < W % NP) ? 1 : 0);
         wire e;
-        vit_buf u_eb (.a(en_w), .z(e));
+        vit_buf #(.DRIVE((SEG > 8) ? 3 : 2)) u_eb (.a(en_w), .z(e));
         assign en[LO +: SW] = {SW{e}};
       end
     end else begin : g_one
