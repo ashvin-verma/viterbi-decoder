@@ -22,5 +22,6 @@ COCOTB_TEST_MODULES = test_hs_top
 include \$(shell cocotb-config --makefiles)/Makefile.sim
 MK
 cd $B/top
+rm -rf "$B/top/sim_build"          # NLANE is not a dependency make knows of
 export PYTHONPATH=$HS/sim HSV_MODEL=$B/hsv_model COCOTB_TEST_FILTER="$1"
 make 2>&1 | tee $B/top/run.log | grep -v "sorry\|Unable to get\|screen size" | grep -E "INFO.*(test_hs_top|hs_top|cocotb.regression)|rror|FAIL|PASS|assert|frames sent" | cut -c1-600

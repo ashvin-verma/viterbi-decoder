@@ -218,6 +218,16 @@ async def test_ber_lane_against_model(dut):
             dut._log.info("lane %d: cyc %d bits %d errs %d raw %d; model errs %s raw %s", lane, cyc, bits, errs, raw, m[3], m[1])
             assert (bits, errs, raw) == (int(m[2]), int(m[3]), int(m[1]))
             assert errs > 20
+        if b.lanes > 1:              # all but the first switched off: it alone counts, and the same as before
+            b.ber_lanes(1)
+            b.ber_start(0, 0, gain, scale, seed, cycles)
+            while not b.ber_running():
+                pass
+            while b.ber_running():
+                bus.idle(200)
+            cyc2, v2 = b.ber_read()
+            dut._log.info("one lane on: %s", v2)
+            assert cyc2 == cyc and v2[0] == v[0] and all(x == (0, 0, 0) for x in v2[1:])
         b.clocks(ber=False)          # the rest runs faster without it
 
     await bridge(body)()
