@@ -2,7 +2,9 @@
 
 Shares no addressing with the RTL: states are plain shift-register values, survivors a (time, state)
 array, metrics are never normalised. The two tie rules are the RTL's, written out logically.
-usage: model.py <out prefix> <K> <Q> <hard|soft> <n symbols> <seed> <mode>
+usage: model.py <out prefix> <K> <Q> <hard|soft> <n symbols> <seed> <mode> [rate code]
+With a rate code (1..4, CCSDS punctured rates) it also writes <prefix>.pin: the symbols as the chip's pins
+get them, one or two per bit time, for the depuncturer in front of the core.
 """
 import sys, numpy as np
 CODES={5:(0o23,0o35),7:(0o117,0o155),9:(0o561,0o753)}
@@ -53,6 +55,19 @@ if __name__=='__main__':
         ebn0=10**(float(mode)/10); sig=np.sqrt(1/(2*0.5*ebn0))
         y=(1-2*tx)+sig*rng.standard_normal(tx.shape); rx=(y<0).astype(int)
         doubt=(3-np.minimum(np.rint(np.abs(y)/0.33),3)).astype(int) if kind=='soft' else np.zeros_like(tx)
+    rate=int(sys.argv[8]) if len(sys.argv)>8 else 0
+    pat={0:[3],1:[3,1],2:[3,1,2],3:[3,1,2,1,2],4:[3,1,1,1,2,1,2]}[rate]     # bit 1: C1 sent, bit 0: C2 sent
+    mask=np.array([pat[t%len(pat)] for t in range(N)])
+    junk=rng.integers(0,16,N)
+    with open(pre+'.pin','w') as f:
+        for t in range(N):
+            r,d,m=rx[t],doubt[t],mask[t]
+            if m==3: v=(r[0]<<5)|(r[1]<<4)|(d[0]<<2)|d[1]
+            else:
+                i=0 if m==2 else 1                       # the one symbol sent goes on the upper pins
+                v=(r[i]<<5)|(d[i]<<2)|(junk[t]&0x13)     # the other pins: don't care
+            f.write('%x\n'%v)
+    doubt=doubt.copy(); doubt[mask==1,0]=MAG; doubt[mask==2,1]=MAG
     out,peak=decode(rx,doubt,K,Q,MAG,init)
     assert peak<(1<<W),peak
     with open(pre+'.in','w') as f:

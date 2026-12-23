@@ -22,7 +22,7 @@
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
-  "CLOCK_PERIOD": 70,
+  "CLOCK_PERIOD": 50,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "//": "GRT 0.15: at 0.05 the worst hold paths were Q->D shifts between clock-tree",
@@ -78,7 +78,7 @@
   "//": "26 rows, which is what lets the CCSDS transmitter share the 2x2 tile. The timer sees a loop,",
   "//": "not a latch, in each bit; the write timing is by construction (see survivor_latch.v).",
   "//": "(mux2_1, 28.5 um2, is in the PDK's drc_exclude.cells; VITERBI_SRLATCH, nand2 + oai21, routes badly.)",
-  "VERILOG_DEFINES": ["VITERBI_ICG", "VITERBI_MUXLATCH"],
+  "VERILOG_DEFINES": ["VITERBI_GF180"],
 
   "//": "Area-oriented ABC script; setup has ample slack at 70 ns.",
   "SYNTH_STRATEGY": "AREA 2",

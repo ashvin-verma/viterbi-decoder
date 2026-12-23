@@ -1,0 +1,137 @@
+/*
+ * Copyright (c) 2024 Ashvin Verma
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+`default_nettype none
+
+// Second-generation top: the in-place soft-decision core (viterbi_core_ip)
+// behind the pinout of the first chip, plus
+//   * 3-bit soft input: a doubt for each code bit on uio[3:0] in Mode 0
+//     (0 = sure ... 3 = erased; leave them at 0 for hard decisions),
+//   * the CCSDS punctured rates on the receive side (vit_depunc),
+//   * the growth of the best path metric per symbol on uo_out[7:6], a
+//     link-quality and synchronisation signal for the host.
+// Receive options are read from uio[7:4] on every clock while the receive path
+// is in reset (rst_n low or transmit mode, and two clocks more): uio[6:4] =
+// rate code, uio[7] = C2 inverted. The host holds them until ready rises.
+module tt_um_ashvin_viterbi2 #(
+    parameter K = 7,
+    parameter Q = 4,                 // decision depth = (Q + 1) * (K - 1) symbols
+    parameter G0_OCT = 'o117,        // CCSDS 171/133 in the core's tap order
+    parameter G1_OCT = 'o155
+) (
+    input  wire [7:0] ui_in,
+    output wire [7:0] uo_out,
+    input  wire [7:0] uio_in,
+    output wire [7:0] uio_out,
+    output wire [7:0] uio_oe,
+    input  wire       ena,
+    input  wire       clk,
+    input  wire       rst_n
+);
+  wire mode  = ui_in[7];
+  wire tx    = ui_in[6];
+  wire rst_i = ~rst_n;
+
+  // Receive-path reset: set at once by rst_n or transmit mode, released by
+  // clk two rising edges later (as in project.v).
+  wire hold_set = rst_i | tx;
+  reg [1:0] rx_hold_q;
+  always @(posedge clk or posedge hold_set) begin
+    if (hold_set) rx_hold_q <= 2'b11;
+    else          rx_hold_q <= {rx_hold_q[0], 1'b0};
+  end
+  wire rx_hold = rx_hold_q[1];
+
+  // Receive options, taken while the receive path is held.
+  reg [2:0] rx_rate;
+  reg       rx_g2inv;
+  always @(posedge clk) begin
+    if (rx_hold) begin
+      rx_rate  <= uio_in[6:4];
+      rx_g2inv <= uio_in[7];
+    end
+  end
+
+  // ---- decoder core ----
+  wire       core_valid, core_ready, dec_valid, dec_bit, sym_done;
+  wire [1:0] core_sym;
+  wire [3:0] core_doubt;
+  wire [1:0] sym_cost;
+
+  viterbi_core_ip #(.K(K), .Q(Q), .G0_OCT(G0_OCT), .G1_OCT(G1_OCT), .DOUBTW(2)) u_core (
+    .clk(clk), .rst(rx_hold),
+    .rx_sym_valid(core_valid), .rx_sym_ready(core_ready),
+    .rx_sym(core_sym), .rx_doubt(core_doubt),
+    .force_state0(ui_in[3] & ~tx),
+    .dec_bit_valid(dec_valid), .dec_bit(dec_bit),
+    .sym_cost(sym_cost), .sym_done(sym_done)
+  );
+
+  // Metric growth of the symbol before, held for a symbol time.
+  reg [1:0] cost_q;
+  always @(posedge clk) begin
+    if (rx_hold)       cost_q <= 2'd0;
+    else if (sym_done) cost_q <= sym_cost;
+  end
+
+  // ---- Mode 1: bytes in (4 hard symbols each), bytes out ----
+  wire       unp_in_ready, unp_sym_valid, pck_out_valid;
+  wire [1:0] unp_sym;
+  wire [7:0] pck_out_byte;
+  sym_unpacker_4x u_unp (
+    .clk(clk), .rst(rx_hold),
+    .in_valid(mode & ~tx & ui_in[0]), .in_ready(unp_in_ready), .in_byte(uio_in),
+    .rx_sym_valid(unp_sym_valid), .rx_sym_ready(core_ready), .rx_sym(unp_sym)
+  );
+  bit_packer_8x u_pck (
+    .clk(clk), .rst(rx_hold),
+    .dec_bit_valid(dec_valid), .dec_bit(dec_bit),
+    .out_valid(pck_out_valid), .out_ready(mode & ~tx & ui_in[4]), .out_byte(pck_out_byte)
+  );
+
+  // ---- symbol source and depuncturer ----
+  wire [1:0] raw_sym   = mode ? unp_sym : ui_in[2:1];
+  wire [3:0] raw_doubt = mode ? 4'd0    : uio_in[3:0];
+  assign core_valid    = tx ? 1'b0 : mode ? unp_sym_valid : ui_in[0];
+  vit_depunc #(.DW(2)) u_dep (
+    .clk(clk), .rst(rx_hold), .rate(rx_rate), .g2_inv(rx_g2inv),
+    .take(core_valid & core_ready),
+    .sym_in(raw_sym), .doubt_in(raw_doubt), .sym_out(core_sym), .doubt_out(core_doubt)
+  );
+
+  // ---- CCSDS transmitter (as on the first chip; parity register inside) ----
+  wire       tx_in_ready, tx_out_valid, tx_out_first, tx_out_single;
+  wire [1:0] tx_out_sym;
+  wire       par_shift, par_fresh;
+  wire [31:0] par_tap;
+  ccsds_tx #(.EXT_PAR(0)) u_tx (
+    .clk(clk), .rst(rst_i | ~tx),
+    .rand_en(ui_in[2]), .conv_bypass(ui_in[5]), .rs_en(ui_in[3]), .punc_cfg(uio_in[2:0]),
+    .in_valid(ui_in[0]), .in_first(ui_in[1]), .in_byte(uio_in), .in_ready(tx_in_ready),
+    .out_valid(tx_out_valid), .out_sym(tx_out_sym), .out_first(tx_out_first),
+    .out_single(tx_out_single), .out_ready(ui_in[4]),
+    .par_shift(par_shift), .par_fresh(par_fresh), .par_tap(par_tap), .par_top(8'h00)
+  );
+
+  // ---- pins ----
+  wire rdy_o     = core_ready   & ~rx_hold;
+  wire byte_rdy  = unp_in_ready & ~rx_hold;
+  wire busy      = ~byte_rdy | pck_out_valid;
+  assign uo_out[0]   = tx ? tx_in_ready   : mode ? byte_rdy      : dec_valid;
+  assign uo_out[1]   = tx ? tx_out_valid  : mode ? pck_out_valid : dec_bit;
+  assign uo_out[2]   = tx ? tx_out_sym[0] : rdy_o;
+  assign uo_out[3]   = tx ? tx_out_sym[1] : mode ? busy          : 1'b0;
+  assign uo_out[4]   = tx ? tx_out_first  : mode ? pck_out_valid : 1'b0;
+  assign uo_out[5]   = tx ? tx_out_single : 1'b0;
+  assign uo_out[7:6] = tx ? 2'b00         : cost_q;
+
+  wire read_en   = mode & ~tx & ui_in[5];
+  assign uio_out = (mode & ~tx) ? pck_out_byte : 8'h00;
+  assign uio_oe  = read_en ? 8'hFF : 8'h00;
+
+  wire _unused = &{ena, par_shift, par_fresh, par_tap, 1'b0};
+endmodule
+
+`default_nettype wire
