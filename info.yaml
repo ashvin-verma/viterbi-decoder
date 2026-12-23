@@ -11,26 +11,24 @@ project:
   tiles: "2x2"          # Valid values: 1x1, 1x2, 2x2, 3x2, 4x2, 6x2 or 8x2
 
   # Your top module name must start with "tt_um_". Make it unique by including your github username:
-  top_module:  "tt_um_ashvin_viterbi"
+  top_module:  "tt_um_ashvin_viterbi2"
 
   # List your project's source files here.
   # Source files must be in ./src and you must list each source file separately, one per line.
   # Don't forget to also update `PROJECT_SOURCES` in test/Makefile.
   source_files:
-    - "project.v"
-    - "viterbi_core.v"
-    - "branch_metric.v"
-    - "expected_bits.v"
-    - "ham2.v"
-    - "ham3.v"
-    - "acs_core.v"
-    - "pm_shift.v"
-    - "survivor_latch.v"
-    - "traceback_v2.v"
+    - "project_v2.v"
+    - "viterbi_core_ip.v"
+    - "vit_tech.v"
+    - "pm_mem.v"
+    - "acs_bfly.v"
+    - "surv_array.v"
+    - "surv_unit.v"
+    - "vit_depunc.v"
+    - "vit_bist.v"
+    - "rs_par_mem.v"
     - "sym_unpacker_4x.v"
-    - "sym_unpacker_2x3.v"
     - "bit_packer_8x.v"
-    - "conv_encoder.v"
     - "ccsds_tx.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
@@ -38,7 +36,7 @@ project:
 pinout:
   # Inputs
   ui[0]: "M0:rx_sym_valid / M1:byte_valid / TX:byte_valid"
-  ui[1]: "M0:rx_sym[0] / TX:first byte of frame"
+  ui[1]: "M0:rx_sym[0] (C2) / TX:first byte of frame"
   ui[2]: "M0:rx_sym[1] / TX:randomizer on"
   ui[3]: "force_state0 (decoder) / RS(255,223) enable (TX)"
   ui[4]: "M1:read_ack / TX:sym_ready"
@@ -53,8 +51,8 @@ pinout:
   uo[3]: "M1:busy / TX:C1 (G1), or the single symbol"
   uo[4]: "M1:done / TX:first symbol of ASM"
   uo[5]: "TX: single symbol (punctured)"
-  uo[6]: ""
-  uo[7]: ""
+  uo[6]: "metric growth of the last symbol [0]"
+  uo[7]: "metric growth of the last symbol [1]"
 
   # Bidirectional pins
   uio[0]: "M1:data_io[0] / TX: data[0], rate code[0] while TX off"

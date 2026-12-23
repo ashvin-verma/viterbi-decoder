@@ -13,7 +13,7 @@
 // bit of a symbol comes S/2 + 2 + ROWS clocks after the symbol was taken.
 // The survivor rows, the traceback and the warm-up are surv_unit: see there
 // for ROWS, NDEC (bits per traceback, for more rows than a symbol has clocks)
-// and PACK (58-bit rows at K = 7).
+// and PACK (58 or 56-bit rows at K = 7).
 //
 // Addresses. State s after symbol t lives at address rotr(s, t mod M), for the
 // metrics and for the decisions alike. With r = t mod M the oldest bit of the
@@ -43,7 +43,10 @@ module viterbi_core_ip #(
     parameter int G1_OCT = 'o155,
     parameter int DOUBTW = 2,            // bits of doubt per code bit, 0 = hard only
     parameter int SPREAD = (K == 9) ? 10 : (K == 7) ? 8 : (K == 5) ? 5 : 2*(K-1),
-    parameter int DW     = (DOUBTW > 0) ? DOUBTW : 1
+    parameter int DW     = (DOUBTW > 0) ? DOUBTW : 1,
+    // 1: the metric memory can be lent out as 2^(K-2) bytes while the decoder
+    // is in reset (lend_* ports; the CCSDS transmitter's parity, rs_par_mem).
+    parameter bit LEND   = 1'b0
 ) (
     input  wire          clk,
     input  wire          rst,
@@ -57,7 +60,16 @@ module viterbi_core_ip #(
     output wire          dec_bit_valid,
     output wire          dec_bit,
     output wire [DW-1:0] sym_cost,       // growth of the best metric, valid with sym_done
-    output wire          sym_done
+    output wire          sym_done,
+
+    // Metric memory on loan (LEND; tie lend to 0 otherwise). lend must come
+    // with rst high. Byte n is read in the cycle with lend_cnt = n, and with
+    // lend_run high lend_wr is written to it in the next cycle (from flops).
+    input  wire          lend,
+    input  wire [K-3:0]  lend_cnt,
+    input  wire          lend_run,
+    input  wire [7:0]    lend_wr,
+    output wire [7:0]    lend_rd
 );
   localparam int M    = K - 1;
   localparam int S    = 1 << M;
@@ -167,9 +179,18 @@ module viterbi_core_ip #(
   wire [W-1:0]    in0 = first ? ((cnt == '0) ? '0 : INIT) : rd0;
   wire [W-1:0]    in1 = first ? INIT : rd1;
 
+  // On loan a byte is the low four bits of a butterfly's two words.
+  wire          lent    = LEND & lend;
+  wire [AW-1:0] pm_cnt  = lent ? lend_cnt : cnt;
+  wire          pm_run  = lent ? lend_run : sweep;
+  wire [M-1:0]  pm_flip = lent ? {1'b1, {(M-1){1'b0}}} : flip;
+  wire [W-1:0]  pm_wr0  = lent ? W'(lend_wr[3:0]) : pm0_q;
+  wire [W-1:0]  pm_wr1  = lent ? W'(lend_wr[7:4]) : pm1_q;
+  assign lend_rd = {rd1[3:0], rd0[3:0]};
+
   pm_mem #(.M(M), .W(W), .DEC(PACK == 0)) u_pm (
-    .clk(clk), .cnt(cnt), .run(sweep), .flip(flip),
-    .rd0(rd0), .rd1(rd1), .wr0(pm0_q), .wr1(pm1_q), .dec0(dec0_q), .dec1(dec1_q),
+    .clk(clk), .cnt(pm_cnt), .run(pm_run), .flip(pm_flip),
+    .rd0(rd0), .rd1(rd1), .wr0(pm_wr0), .wr1(pm_wr1), .dec0(dec0_q & ~lent), .dec1(dec1_q & ~lent),
     .wr_cnt(wr_cnt), .dec_row(dec_row)
   );
   // PACK = 2 needs the tie rule that leaves no split at equal branch costs
@@ -228,7 +249,7 @@ module viterbi_core_ip #(
     .drain(drain), .commit(commit), .p(p), .best_a(best_a), .force_state0(force_state0),
     .busy(tb_busy), .dec_bit_valid(dec_bit_valid), .dec_bit(dec_bit)
   );
-  wire _unused = &{tb_busy, 1'b0};
+  wire _unused_tb = &{tb_busy, 1'b0};
 endmodule
 
 `default_nettype wire

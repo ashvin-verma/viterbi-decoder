@@ -3,7 +3,7 @@
 cd "$(dirname "$0")" || exit 1
 source /mnt/c/Users/ashvi/Documents/viterbi-decoder/.venv/bin/activate
 W=/tmp/ip_tb; mkdir -p $W; S=../../src
-F="tb_ip.v $S/vit_tech.v $S/pm_mem.v $S/acs_bfly.v $S/surv_mem.v $S/viterbi_core_ip.v"
+F="tb_ip.v $S/vit_tech.v $S/pm_mem.v $S/acs_bfly.v $S/surv_array.v $S/surv_unit.v $S/viterbi_core_ip.v"
 fail=0
 one() { # K Q kind mode N gaps define
   local dw=2; [ $3 = hard ] && dw=0

@@ -36,6 +36,8 @@ module ccsds_tx #(
     // 1: the RS parity register is outside this module, behind the par_* ports
     // (on the K=7 chip: a path-metric bank of the decoder, which is held in
     // reset while the transmitter runs). 0: 256 flops in here.
+    // 2: the parity is a byte memory behind rs_par_mem (par_upd, par_consume,
+    // par_z, par_busy; par_top is P[31]); a byte then waits for the memory.
     parameter EXT_PAR = 0
 ) (
     input  wire       clk,
@@ -64,7 +66,13 @@ module ccsds_tx #(
     output wire        par_shift,
     output wire        par_fresh,
     output wire [31:0] par_tap,
-    input  wire [7:0]  par_top
+    input  wire [7:0]  par_top,
+
+    // EXT_PAR = 2 only (leave the outputs open and tie par_busy to 0 otherwise)
+    output wire        par_upd,
+    output wire        par_consume,
+    output wire [7:0]  par_z,
+    input  wire        par_busy
 );
 
   localparam [31:0] ASM = 32'h1ACFFC1D;
@@ -127,7 +135,7 @@ module ccsds_tx #(
   wire [7:0] top;        // last stage of the chain = next parity byte
 
   assign par_shift = (rs_bits != 4'd0);
-  assign par_fresh = fresh;
+  assign par_fresh = (EXT_PAR == 2) ? par_zero : fresh;
   genvar gt;
   generate
     for (gt = 0; gt < 32; gt = gt + 1) begin : g_tap
@@ -150,8 +158,15 @@ module ccsds_tx #(
     end
   endgenerate
 
+  // The parity memory is busy for a while after each byte (EXT_PAR = 2).
+  wire par_wait = (EXT_PAR == 2) && par_busy;
+
   wire start_asm = in_valid && in_first && !asm_done && !asm_busy && !par_phase;
-  assign in_ready = (cnt == 0) && !asm_busy && !par_phase && (asm_done || !in_first);
+  assign in_ready = (cnt == 0) && !asm_busy && !par_phase && (asm_done || !in_first) && !par_wait;
+
+  assign par_upd     = (EXT_PAR == 2) && rs_en && in_valid && in_ready;
+  assign par_consume = (EXT_PAR == 2) && (cnt == 0) && !asm_busy && par_phase && !par_wait;
+  assign par_z       = in_byte ^ (par_zero ? 8'h00 : top);
 
   wire       shift_en = (cnt != 0) && (!out_valid || out_ready);
   wire       bit_now  = sh[7];
@@ -188,7 +203,9 @@ module ccsds_tx #(
       rs_cnt <= 8'd0; par_phase <= 1'b0; par_zero <= 1'b1;
     end else if (cnt == 0 && !asm_busy) begin
       if (par_phase) begin
-        if (rs_cnt[4:0] == 5'd31) begin
+        if (par_wait) begin
+          // the parity byte is not there yet
+        end else if (rs_cnt[4:0] == 5'd31) begin
           rs_cnt <= 8'd0; par_phase <= 1'b0;
         end else
           rs_cnt <= rs_cnt + 8'd1;
@@ -264,9 +281,11 @@ module ccsds_tx #(
             lfsr     <= 8'hFF;
           end
         end else if (par_phase) begin
-          sh  <= top ^ (rand_en ? lfsr : 8'h00);
-          cnt <= 4'd8;
-          lfsr <= lfsr8(lfsr);
+          if (!par_wait) begin
+            sh  <= top ^ (rand_en ? lfsr : 8'h00);
+            cnt <= 4'd8;
+            lfsr <= lfsr8(lfsr);
+          end
         end else if (in_valid && in_ready) begin
           sh  <= in_byte ^ (rand_en ? lfsr : 8'h00);
           cnt <= 4'd8;

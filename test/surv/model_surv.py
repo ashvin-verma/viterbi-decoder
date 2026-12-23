@@ -58,8 +58,8 @@ if __name__ == '__main__':
     out, peak = decode(rx, doubt, K, ROWS, NDEC, MAG, init, tie0)
     assert peak < (1 << W), peak
     same = ''
-    if 'same' in sys.argv[9:] and not tie0 and NDEC == 1 and ROWS % (K - 1) == 0:
-        ref, _ = ipm.decode(rx, doubt, K, ROWS // (K - 1), MAG, init)
+    if 'same' in sys.argv[9:] and NDEC == 1 and ROWS % (K - 1) == 0:
+        ref, _ = ipm.decode(rx, doubt, K, ROWS // (K - 1), MAG, init, tie0=tie0)
         assert (ref == out).all(), 'differs from test/ip/model.py'
         same = ', same as test/ip/model.py'
     with open(pre + '.in', 'w') as f:

@@ -1,5 +1,5 @@
 #!/bin/bash
-# usage: run.sh [quick|smoke]   (in WSL)   viterbi_core_ip with surv_unit against model_surv.py:
+# usage: run.sh [quick|smoke|cells]   (in WSL)   viterbi_core_ip with surv_unit against model_surv.py:
 # build styles x rows x bits per traceback x packed or not x noise points
 cd "$(dirname "$0")" || exit 1
 source /mnt/c/Users/ashvi/Documents/viterbi-decoder/.venv/bin/activate 2>/dev/null
@@ -11,13 +11,22 @@ one() { # K ROWS NDEC PACK kind mode N gaps define
   local tie=; [ $4 = 2 ] && tie=tie0        # PACK = 2 builds the other tie rule
   local tag=k$1r$2n$3$5_$6_$7$tie
   [ -f $W/$tag.n ] || python3 model_surv.py $W/$tag $1 $2 $3 $5 $7 7 $6 same $tie > $W/$tag.txt || { echo "model failed: $tag"; fail=1; return; }
-  iverilog -g2012 ${9:+-D$9} -s tb_surv -Ptb_surv.K=$1 -Ptb_surv.ROWS=$2 -Ptb_surv.NDEC=$3 -Ptb_surv.PACK=$4 -Ptb_surv.DOUBTW=$dw \
-     -Ptb_surv.N=$7 -Ptb_surv.NE=$(cat $W/$tag.n) -Ptb_surv.GAPS=$8 -o $W/$tag.vvp $F || { fail=1; return; }
+  local defs= mods=              # $9: defines joined by '+'; library cell builds need their models
+  for x in ${9//+/ }; do defs="$defs -D$x"; done
+  case "$9" in *GF180*) mods="../gf180_gate_model.v";; *SKY130*) mods="../ip/sky130_cell_model.v";; esac
+  iverilog -g2012 $defs -s tb_surv -Ptb_surv.K=$1 -Ptb_surv.ROWS=$2 -Ptb_surv.NDEC=$3 -Ptb_surv.PACK=$4 -Ptb_surv.DOUBTW=$dw \
+     -Ptb_surv.N=$7 -Ptb_surv.NE=$(cat $W/$tag.n) -Ptb_surv.GAPS=$8 -o $W/$tag.vvp $F $mods || { fail=1; return; }
   local r; r=$(vvp -n $W/$tag.vvp +pre=$W/$tag | grep -E "PASS|FAIL|bit ")
   echo "${9:-flops} pack=$4 gaps=$8 | $(cut -d, -f1-2 $W/$tag.txt | cut -c1-52) | ${r:-NO RESULT}"
   cnt=$((cnt+1))
   case "$r" in PASS*) ;; *) fail=1 ;; esac
 }
+if [ "$1" = cells ]; then   # the builds that instantiate library cells (models: test/gf180_gate_model.v, test/ip/sky130_cell_model.v)
+  for d in VITERBI_GF180 VITERBI_SKY130 VITERBI_SKY130+VITERBI_SKY130_MUXLATCH; do
+    one 7 26 1 2 soft 2 2000 1 $d; one 7 24 1 0 soft random 2000 0 $d; one 7 44 2 1 soft 3 2000 0 $d
+  done
+  echo "$cnt runs"; [ $fail = 0 ] && echo "ALL PASS" || echo "SOME FAILED"; exit $fail
+fi
 if [ "$1" = smoke ]; then   # one of each kind, a few minutes
   one 7 24 1 1 soft 4 3000 0 ""; one 7 26 1 1 soft 2 3000 1 VITERBI_LATCH; one 7 44 2 1 soft 2 3000 0 VITERBI_LATCH
   one 7 68 2 0 soft 3 3000 0 ""; one 7 9 3 0 soft 3 2000 1 VITERBI_LATCH; one 6 15 1 1 soft random 2000 0 ""
