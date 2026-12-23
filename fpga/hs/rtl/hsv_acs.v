@@ -166,10 +166,12 @@ module hsv_acs #(
                 wire [3:0]   bmb = bm_r[s >> 2][4*CB +: 4];
                 wire [W-1:0] na, nb;
                 if (ARCH == 1) begin : g_spec
-                    wire [W-1:0] saa = a1[W*P0 +: W] + {{(W-4){1'b0}}, bma};
-                    wire [W-1:0] sab = b1[W*P0 +: W] + {{(W-4){1'b0}}, bma};
-                    wire [W-1:0] sba = a1[W*P1 +: W] + {{(W-4){1'b0}}, bmb};
-                    wire [W-1:0] sbb = b1[W*P1 +: W] + {{(W-4){1'b0}}, bmb};
+                    // keep: synthesis would otherwise share the adders behind
+                    // the mux again, which is ARCH 0
+                    (* keep = "true" *) wire [W-1:0] saa = a1[W*P0 +: W] + {{(W-4){1'b0}}, bma};
+                    (* keep = "true" *) wire [W-1:0] sab = b1[W*P0 +: W] + {{(W-4){1'b0}}, bma};
+                    (* keep = "true" *) wire [W-1:0] sba = a1[W*P1 +: W] + {{(W-4){1'b0}}, bmb};
+                    (* keep = "true" *) wire [W-1:0] sbb = b1[W*P1 +: W] + {{(W-4){1'b0}}, bmb};
                     assign na = d[P0] ? sab : saa;
                     assign nb = d[P1] ? sbb : sba;
                 end else begin : g_plain

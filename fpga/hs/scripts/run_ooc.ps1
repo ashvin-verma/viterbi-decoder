@@ -13,6 +13,7 @@ param(
     [string]$Route = "Explore",
     [string]$Xdc = "",
     [string]$Synth = "",
+    [string]$Clk2 = "",
     [switch]$Dcp
 )
 if ($Tag -notmatch '^[A-Za-z0-9_.-]+$') { throw "bad tag" }
@@ -28,6 +29,7 @@ $env:OOC_PLACE = $Place
 $env:OOC_ROUTE = $Route
 $env:OOC_SYNTH = $Synth
 $env:OOC_DCP = if ($Dcp) { "1" } else { "0" }
+if ($Clk2) { $env:OOC_CLK2 = $Clk2 } else { Remove-Item Env:OOC_CLK2 -ErrorAction SilentlyContinue }
 if ($Xdc) { $env:OOC_XDC = "$hs/$Xdc" } else { Remove-Item Env:OOC_XDC -ErrorAction SilentlyContinue }
 $fl = $Files | ForEach-Object { "$hs/$_" }
 & "D:\Xilinx\Vivado\2024.2\bin\vivado.bat" -mode batch -nojournal -log "$out/vivado.log" -source "$hs/scripts/ooc.tcl" -tclargs $out $Top $Period @fl > "$out/stdout.log"

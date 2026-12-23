@@ -70,6 +70,12 @@ module hsv_tb #(
     reg            w_v = 1'b0;
     reg [AWT-1:0]  w_a = {AWT{1'b0}};
     reg [63:0]     w_d = 64'd0;
+    // two more register stages on the way to the RAMs (one copy each): the
+    // block RAM columns are where they are, and their inputs have a long
+    // setup time. An entry is read at the earliest 3 clocks after it is in.
+    reg            w_v1 = 1'b0;
+    reg [AWT-1:0]  w_a1 = {AWT{1'b0}};
+    reg [63:0]     w_d1 = 64'd0;
     (* keep = "true" *) reg            w_v2a = 1'b0, w_v2b = 1'b0;
     (* keep = "true" *) reg [AWT-1:0]  w_a2a = {AWT{1'b0}}, w_a2b = {AWT{1'b0}};
     (* keep = "true" *) reg [63:0]     w_d2a = 64'd0, w_d2b = 64'd0;
@@ -77,8 +83,9 @@ module hsv_tb #(
         w_v <= w_ev;
         w_a <= (wcnt_x << CB) | ph_x;
         w_d <= in_dec;
-        w_v2a <= w_v; w_a2a <= w_a; w_d2a <= w_d;
-        w_v2b <= w_v; w_a2b <= w_a; w_d2b <= w_d;
+        w_v1 <= w_v; w_a1 <= w_a; w_d1 <= w_d;
+        w_v2a <= w_v1; w_a2a <= w_a1; w_d2a <= w_d1;
+        w_v2b <= w_v1; w_a2b <= w_a1; w_d2b <= w_d1;
     end
 
     // ---------------------------------------------------------------- read control
