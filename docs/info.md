@@ -45,7 +45,7 @@ CCSDS sends C2 inverted at rate 1/2. The receive option "C2 inverted" undoes tha
 - **libfec** (`sr = (sr << 1) | bit`) uses the masks 0x4f (V27POLYB) and 0x6d (V27POLYA).
 - **RTL parameters:** the decoder counts tap i as the input i symbols ago, so the RTL writes the generators as `G0_OCT = 'o117` and `G1_OCT = 'o155`.
 
-**force_state0** (`ui_in[3]`, decoder modes): while high, traceback starts from state 0 instead of the best-metric state. Hold it high while flushing a frame that ends in 6 zero tail bits.
+**force_state0** (`ui_in[3]`, decoder modes): while high, traceback starts from state 0 instead of the best-metric state. Use it only at the end of a frame that ends in 6 zero tail bits: raise it once the last tail symbol has been taken, keep it high while the flush symbols go in, and drop it before the next frame starts. Do not hold it high during a frame: every decision then starts from a state that is not the best one, which costs about 5 dB at rate 1/2 and more at the punctured rates (at 5/6 and 7/8 decisions can be wrong with no noise at all).
 
 **Metric growth** (`uo_out[7:6]`): how much the best path metric grew in the last symbol, 0 to 3, held for a symbol time. It is 0 on a clean stream and grows with the noise: a link-quality signal for the host. A disagreeing bit adds 3 - doubt to it (2 for hard bits sent with doubt 1).
 
@@ -162,7 +162,7 @@ All interfaces are plain valid/ready handshakes on the TT pins. A microcontrolle
 5. Record `uo_out[1]` on every clock where `uo_out[0]` is high, until 68 clocks after the last symbol was taken. The bits match the input.
 6. Flip a few coded bits, at most a couple in any 30-symbol window: they are corrected. Mark a flipped bit with doubt 3 (an erasure), and about twice as many can be corrected.
 
-**Decoder, Mode 1.** Same stream, packed 4 symbols per byte as above. Write bytes when byte_in_ready is high; read output bytes with read_en / read_ack. Hold `ui_in[3]` high for the frame so that the tail-terminated traceback starts from state 0.
+**Decoder, Mode 1.** Same stream, packed 4 symbols per byte as above. Write bytes when byte_in_ready is high; read output bytes with read_en / read_ack. If the frame ends in 6 zero tail bits, raise `ui_in[3]` once they have been written and keep it high while the flush bytes go in, so that the last tracebacks start from state 0 (see force_state0); keep it low during the frame itself.
 
 **Transmitter.**
 1. Set the rate code on `uio[2:0]`, then raise `ui_in[6]` with the options chosen.
