@@ -1,6 +1,6 @@
 # Loading the full build on the PYNQ-Z2
 
-Three builds, all at 300 MHz, none in the repository: they are in
+Four builds, all at 300 MHz, none in the repository: they are in
 `D:/viterbi-ci/v2/fpga/deliver` with `ps7_init.tcl`, SHA-256 in `results/post_route.md`.
 
 | file | run | what |
@@ -8,9 +8,10 @@ Three builds, all at 300 MHz, none in the repository: they are in
 | `top_hs.bit` | full13_r6 | 13 BER lanes, receive chain fed through register FIFOs |
 | `top_hs_12lane.bit` | full12_r5 | the same with 12 lanes and more timing slack |
 | `top_hs_dma.bit` | dma12_r1 | 12 BER lanes, receive chain fed from DDR by its DMA (`decode`, way 2) |
+| `top_hs_dma_13lane.bit` | dma13_r1 | the same with 13 lanes; closes by only 9 ps |
 
 The host program of this commit drives all three for `info`, `ber` and `fer`;
-`decode` needs `top_hs_dma.bit` and the board itself (way 2): the DMA's buffers
+`decode` needs one of the DMA builds and the board itself (way 2): the DMA's buffers
 are allocated in the board's memory. **None has been loaded on a board.** Everything below replaces what is in the FPGA: while
 this build is loaded, the public web demo has no decoder. With way 1 the demo
 gets "board is reserved" answers meanwhile and comes back by itself.

@@ -37,6 +37,7 @@ pulse width of every clock.
 | full12_r5 | 12 | 300.0 / 318.4 | 300.0 / 323.9 | 34033 (64.0 %) | 68647 (64.5 %) | 111.5 (79.6 %) | 52 | **yes** | commit f8bdefd, Mult 18 / Div 3, floorplan_full.tcl; 13105 of 13300 slices; WHS 0.011, WPWS 0.417, aclk +7.1 ns; all nets routed; power 3.53 W at Vivado's default activity, junction 65.7 C; critical: lane 0 to lane 5 register (merged across lanes by synthesis), frame sync state |
 | full13_r6 | 13 | 300.0 / 307.1 | 300.0 / 314.8 | 36383 (68.4 %) | 73380 (69.0 %) | 121 (86.4 %) | 56 | **yes** | same RTL as full12_r5 (build id ff39e394), Mult 18 / Div 3, floorplan_full.tcl; 13228 of 13300 slices; WHS 0.016, WPWS 0.417, aclk +3.9 ns; all nets routed; power 3.68 W at Vivado's default activity, junction 67.4 C; critical: noise generator table address (clk_b), compare-select-add of the receive decoder (clk_r) |
 | dma12_r1 | 12 | 300.0 / 315.1 | 300.0 / 316.1 | 34890 (65.6 %) | 69356 (65.2 %) | 110.5 (78.9 %) | 52 | **yes** | with the receive chain's DMA (rtl/hsv_dma.v, S_AXI_HP0) instead of the register FIFOs; commit cc56f21 (RTL of 759f785), Mult 18 / Div 3, floorplan_full.tcl, block design bd_hp; 13138 of 13300 slices; WHS 0.011, WPWS 0.417, aclk +4.5 ns; all nets routed; power 3.51 W at Vivado's default activity, junction 65.5 C; critical: compare-select-add (clk_b), frame sync shift register (clk_r) |
+| dma13_r1 | 13 | 300.0 / 300.8 | 300.0 / 311.0 | 37183 (69.9 %) | 74084 (69.6 %) | 120 (85.7 %) | 56 | **yes**, by 9 ps | same RTL and options as dma12_r1 with 13 lanes; 13294 of 13300 slices; WHS 0.015, WPWS 0.417, aclk +4.0 ns; all nets routed; power 3.67 W at Vivado's default activity, junction 67.3 C; critical: error counter of lane 2 (clk_b), loop memory address (clk_r) |
 
 ### Per block inside full12_r5 (post-route, util_hier.rpt; in full13_r6 a lane and the receive unit differ by less than 10 LUTs)
 
@@ -71,6 +72,10 @@ for two output streams, and slices are what the device runs out of.
 | hsv_dma | 892 (88 as distributed RAM) | 962 | 1 RAMB36 | of which the FIFO into clk_r 137 LUT, 167 FF, the RAMB36 |
 | receive unit without it, against full12_r5 | -146 | -260 | -2 RAMB36 | register FIFOs removed |
 | whole design, dma12_r1 against full12_r5 | +857 | +709 | -1 tile | 33 slices more in use (13138 against 13105) |
+| whole design, dma13_r1 against full13_r6 | +800 | +704 | -1 tile | 13294 of 13300 slices; closes by 9 ps instead of 77 |
+
+So the DMA fits beside 13 lanes as well, but with nothing to spare: 6 slices free and 9 ps of
+slack in the BER lanes' clock. The 12-lane build keeps 0.16 ns.
 
 Bandwidth. The chain takes one 4-bit symbol per clk_r (its two streams alternate; at rate
 1/2 that keeps the decoder busy every other clock, at 7/8 seven clocks in eight). Packed
@@ -112,7 +117,7 @@ PYNQ's allocator and cache flushes (hs_board.PynqMem), anything on hardware.
 | registers, DSP and block RAM of u_ber and u_rxu at 37.6 toggles per 100 clocks (RTL, BER lane at 4 dB) | 7.60 | 6.78 | 112.6 |
 
 For dma12_r1 the same two estimates give 3.51 W / 65.5 C and 6.97 W / 105.4 C (the DMA
-0.03 W of it). The second is over the 85 C limit of the part. Per running lane 0.334 W (decoder 0.24 W,
+0.03 W of it), for dma13_r1 3.67 W / 67.3 C and 7.67 W / 113.5 C. The second is over the 85 C limit of the part. Per running lane 0.334 W (decoder 0.24 W,
 noise generator 0.05 W); lanes held in reset by the LANES register draw little besides
 their clock. Without a heat sink about 5 running lanes stay below 85 C on this estimate;
 host/hs_board.py runs 4 by default. Vivado warns that the uniform activity also toggles
@@ -127,10 +132,11 @@ reset nets, so the estimate is on the high side; it is not measured.
 | top_hs.bit | full13_r6: 13 lanes, both fast clocks 300 MHz | 2c6c934da924e046ada1661071d8f8d48bb1b65eafea699f8c8edf657b126427 |
 | top_hs_12lane.bit | full12_r5: 12 lanes, 300 MHz, more slack (+0.192 ns against +0.077) | 2ba13862f3c9c6d4cb3e2753eb01bd24937da54b66184ecabc1fc972cf671388 |
 | top_hs_dma.bit | dma12_r1: 12 lanes, receive chain fed by DMA, 300 MHz | 173d71e0f5e7cb1589cf9e241e02599704ac3aeaed7a40817e4180f1d1f42eba |
-| ps7_init.tcl | processing system set-up for JTAG loading, all three builds (the one with S_AXI_HP0 makes the same file) | d1432275c5faf952ce5a81ee41c96e9846361b8ac442e981baa8a0295e3119db |
+| top_hs_dma_13lane.bit | dma13_r1: the same with 13 lanes, 9 ps of slack | 6bbe39c8c8425cf822362fad8fd7931ebabe080c1e7ccc736c40e67c5313ca19 |
+| ps7_init.tcl | processing system set-up for JTAG loading, all four builds (the block design with S_AXI_HP0 makes the same file) | d1432275c5faf952ce5a81ee41c96e9846361b8ac442e981baa8a0295e3119db |
 
 Rebuild: `powershell -File fpga/hs/scripts/run_full.ps1 -Tag <name> -Lanes 13 -Mult 18.0 -DivB 3 -DivR 3.0 -Floorplan floorplan_full.tcl`
 (`-Lanes 12` for the other) at a commit from f8bdefd to 019d70c (their run_full.ps1 takes the
 block design without HP0, D:/viterbi-ci/v2/fpga/bd); top_hs_dma.bit: `-Lanes 12` at commit
-759f785 or later (block design D:/viterbi-ci/v2/fpga/bd_hp). None has been loaded on a board: nothing of
+759f785 or later (block design D:/viterbi-ci/v2/fpga/bd_hp), `-Lanes 13` for top_hs_dma_13lane.bit. None has been loaded on a board: nothing of
 them is measured in hardware.
