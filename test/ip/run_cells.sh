@@ -2,7 +2,7 @@
 # usage: run_cells.sh   (in WSL)   the builds that instantiate library cells, against the model
 cd "$(dirname "$0")" || exit 1
 source /mnt/c/Users/ashvi/Documents/viterbi-decoder/.venv/bin/activate
-W=/tmp/ip_tb_cells; mkdir -p $W; S=../../src
+W=${WORK:-/tmp/ip_tb_cells_pmw}; mkdir -p $W; S=../../src
 F="tb_ip.v $S/vit_tech.v $S/pm_mem.v $S/acs_bfly.v $S/surv_mem.v $S/viterbi_core_ip.v"
 fail=0
 one() { # define models K Q kind mode N gaps

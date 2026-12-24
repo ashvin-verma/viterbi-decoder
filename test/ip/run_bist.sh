@@ -1,7 +1,7 @@
 #!/bin/bash
 # usage: run_bist.sh   (in WSL)   self-test mode of project_v2
 cd "$(dirname "$0")" || exit 1
-W=/tmp/ip_tb_bist; mkdir -p $W; S=../../src
+W=${WORK:-/tmp/ip_tb_bist_pmw}; mkdir -p $W; S=../../src
 F="tb_bist.v $S/project_v2.v $S/vit_bist.v $S/vit_depunc.v $S/sym_unpacker_4x.v $S/bit_packer_8x.v $S/ccsds_tx.v $S/rs_par_mem.v $S/vit_tech.v $S/pm_mem.v $S/acs_bfly.v $S/surv_mem.v $S/viterbi_core_ip.v"
 fail=0
 for c in 0 1 2; do
