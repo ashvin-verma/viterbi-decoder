@@ -50,7 +50,7 @@ for d in "" VITERBI_LATCH; do
     one 7 7 1 $pk soft 2 2000 0 $d
     one 7 30 1 $pk soft 2 3000 0 $d; one 7 12 2 $pk soft 3 2000 1 $d   # multiples of K-1: rows numbered {q, p}
     [ "$1" = quick ] && continue
-    one 5 12 1 $pk soft 2 3000 0 $d; one 5 17 2 $pk soft random 3000 1 $d
+    one 5 8 1 $pk soft 2 3000 0 $d; one 5 17 2 $pk soft random 3000 1 $d   # K = 5, one bit a traceback: at most 9 rows (10 clocks a symbol)
     one 9 24 1 $pk soft 2 1500 0 $d; one 9 100 1 $pk hard random 1500 1 $d; one 9 200 2 $pk soft 2 1500 0 $d
     one 6 15 1 $pk soft random 2000 0 $d     # K-1 butterflies mod 3 = 1
   done
