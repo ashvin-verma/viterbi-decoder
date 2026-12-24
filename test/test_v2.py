@@ -12,9 +12,10 @@
     Reed-Solomon parity.
 
 Expected decoded bits come from test/ip/model.py, the reference model of the
-core (plain state numbering, metrics never normalised, its two tie rules
-written out): every stream here, noisy or not, is compared with it bit for
-bit. The expected metric growth is worked out in this file.
+core (plain state numbering, metrics never normalised but held at 15 above the
+minimum as the chip's 4-bit metrics are, its two tie rules written out): every
+stream here, noisy or not, is compared with it bit for bit. The expected
+metric growth is worked out in this file.
 """
 
 import os
@@ -36,7 +37,9 @@ GL_TEST = base.GL_TEST
 K, M, S, D = base.K, base.M, base.S, base.D
 Q = base.V2_Q if base.V2 else 4
 MAG = 3                        # a sure code bit that disagrees costs this much
-INIT = 16                      # metric of the states other than 0 before the first symbol
+PMW = 4                        # metric bits (project_v2.v), saturating
+PM_MAX = (1 << PMW) - 1        # a metric is held at this, above the minimum one symbol before
+INIT = 1 << (PMW - 1)          # metric of the states other than 0 before the first symbol
 SYM_CLOCKS = base.SYM_CLOCKS
 BIT_CLOCKS = base.BIT_CLOCKS
 
@@ -113,8 +116,8 @@ class Stream:
 
     def bits(self):
         """The decoded bits, from the reference model of the core."""
-        out, peak = ref.decode(self.rx, self.doubt, K, Q, MAG, INIT)
-        assert peak <= 27, f"reference model: stored metric {peak} above (SPREAD + 1) * MAG"
+        out, peak = ref.decode(self.rx, self.doubt, K, Q, MAG, INIT, sat=PM_MAX)
+        assert peak <= PM_MAX, f"reference model: stored metric {peak} above {PM_MAX}"
         return [int(b) for b in out]
 
     def growth(self):
@@ -148,10 +151,11 @@ _EXP = np.stack([np.array([bin(r & g).count("1") & 1 for r in _REG]) for g in (b
 
 
 def metric_growth(rx, doubt):
-    """Viterbi forward pass with metrics that are never cut or normalised:
-    how much the smallest one grows in each symbol. Starts as the core does,
-    state 0 at 0 and the others at INIT. No addresses, no survivors, and no tie
-    rule comes into it."""
+    """Viterbi forward pass with metrics that are never normalised: how much
+    the smallest one grows in each symbol. Starts as the core does, state 0 at
+    0 and the others at INIT, and holds every metric at PM_MAX above the
+    minimum of the symbol before, as the core's 4-bit metrics are. No
+    addresses, no survivors, and no tie rule comes into it."""
     pm = np.full(S, INIT, dtype=np.int64)
     pm[0] = 0
     prev, out = 0, []
@@ -159,7 +163,7 @@ def metric_growth(rx, doubt):
         cost = ((_EXP != r) * (MAG - d)).sum(1)
         new = np.full(S, np.iinfo(np.int64).max, dtype=np.int64)
         np.minimum.at(new, _NEXT, pm[_FROM] + cost)
-        pm = new
+        pm = np.minimum(new, prev + PM_MAX)
         out.append(int(pm.min()) - prev)
         prev = int(pm.min())
     return out
@@ -307,16 +311,28 @@ async def test_soft_noisy_stream(dut):
 
 @vtest()
 async def test_soft_beats_hard(dut):
-    """The same noise (Eb/N0 = 2.5 dB) decoded twice: with the doubts, and with
-    uio_in[3:0] at 0 (hard decisions). Both as the reference; the doubts must
-    cut the decoded errors to less than a quarter."""
+    """The same noise (Eb/N0 = 2.5 dB) decoded three times: with the doubts,
+    and as hard decisions with uio_in[3:0] at 0101 (doubt 1, as the datasheet
+    asks) and at 0. All as the (saturating) reference; the doubts must cut the
+    decoded errors to less than a quarter. Hard bits with doubt 1 must also
+    decode exactly as with unbounded metrics: saturation never changes a bit
+    when no doubt is 0."""
     rng = np.random.default_rng(2)
     n = 1200
     info = rng.integers(0, 2, n)
     hard, doubt = awgn(code_bits(info), 2.5, rng)
     e_soft = _errors(await check_stream(dut, "soft, 2.5 dB", Stream(hard, doubt)), info)
-    e_hard = _errors(await check_stream(dut, "hard, 2.5 dB", Stream(hard)), info)
-    dut._log.info(f"2.5 dB, {n} bits: {e_hard} wrong with hard decisions, {e_soft} with doubts")
+    one = Stream(hard, np.ones_like(hard))
+    bits1 = await check_stream(dut, "hard, doubt 1, 2.5 dB", one)
+    wide, _ = ref.decode(one.rx, one.doubt, K, Q, MAG, INIT)
+    assert bits1 == [int(b) for b in wide], \
+        f"hard bits with doubt 1: {_errors(bits1, wide)} bits differ from the decode with unbounded metrics"
+    e_hard = _errors(bits1, info)
+    zero = Stream(hard)
+    bits0 = await check_stream(dut, "hard, doubt 0, 2.5 dB", zero)
+    wide, _ = ref.decode(zero.rx, zero.doubt, K, Q, MAG, INIT)
+    dut._log.info(f"2.5 dB, {n} bits: {e_hard} wrong as hard decisions with doubt 1, {_errors(bits0, info)} "
+                  f"with doubt 0 ({_errors(bits0, wide)} of them changed by saturation), {e_soft} with doubts")
     assert e_hard >= 25, f"only {e_hard} errors with hard decisions: the noise is too light to compare"
     assert 4 * e_soft < e_hard, f"doubts did not help: {e_soft} errors with them, {e_hard} without"
 
@@ -424,19 +440,49 @@ async def test_second_bit_inverted(dut):
 
 @vtest(gl=True)
 async def test_mode1_with_options(dut):
-    """Mode 1 (bytes of four symbol pairs) goes through the same depuncturer:
-    rate 3/4 with C2 inverted, hard decisions, clean. The bytes read back are
-    the reference's bits."""
+    """Mode 1 (bytes of four symbol pairs) goes through the same depuncturer,
+    and its hard bits reach the core with a doubt of 1: rate 3/4 with C2
+    inverted, and a wrong code bit now and then. The bytes read back are the
+    reference's bits, all right, and uo_out[7:6] follows the reference too:
+    2 for each wrong bit that was sent, and nothing at any other edge."""
     tx._clock(dut)
     rng = np.random.default_rng(93)
     nbytes = 60
     info = rng.integers(0, 2, 4 * nbytes)
-    st = Stream(code_bits(info), rate=2, inv=True, flush=0)
+    code = code_bits(info)
+    hit = np.arange(9, len(info) - D, 23)
+    col = rng.integers(0, 2, len(hit))
+    code[hit, col] ^= 1
+    st = Stream(code, np.ones_like(code), rate=2, inv=True, flush=0)
+    mask = puncture_mask(2, st.n)
+    n_sent = sum(int(mask[t] >> (1 - c) & 1) for t, c in zip(hit, col))   # wrong bits that went out
     await base._reset(dut, st.opts)
     base._m1_set_mode1(dut)
     await ClockCycles(dut.clk, 2)
     data = base._pack_symbols_to_bytes([sym for sym, _ in st.pins])
     want = st.bits()
+
+    # uo_out[7:6] after each symbol: the core took one at the edge after which
+    # ready (uo_out[2], on in Mode 1 too) went low; read it a symbol time later.
+    growth, odd, stop = [], [], []
+
+    async def watch():
+        due, edge, last_rdy, last_cost = deque(), 0, 0, None
+        while not stop:
+            await RisingEdge(dut.clk)
+            edge += 1
+            uo = base._uo_int(dut)
+            rdy, cost = uo >> 2 & 1, uo >> 6
+            if last_rdy and not rdy:
+                due.append(edge + SYM_CLOCKS)
+            if due and edge == due[0]:
+                due.popleft()
+                growth.append(cost)
+            elif last_cost is not None and cost != last_cost:
+                odd.append(edge)
+            last_rdy, last_cost = rdy, cost
+
+    watcher = cocotb.start_soon(watch())
     out, sent = [], 0
     for _ in range(nbytes * 5 * SYM_CLOCKS):
         if sent == nbytes and len(out) == len(want) // 8:
@@ -461,15 +507,29 @@ async def test_mode1_with_options(dut):
             await RisingEdge(dut.clk)
         else:
             await RisingEdge(dut.clk)
+    # the last symbols bring no whole byte: wait for their readings
+    for _ in range(8 * SYM_CLOCKS):
+        if len(growth) >= st.n:
+            break
+        await RisingEdge(dut.clk)
     await ClockCycles(dut.clk, 2 * SYM_CLOCKS)
+    stop.append(1)
+    await watcher
     assert not base._m1_get_byte_out_valid(dut), "a byte more than the symbols sent can make"
     dut.uio_in.value = 0
     got = base._unpack_output_bytes_to_bits(out)
     assert sent == nbytes and len(got) == len(want) // 8 * 8, \
         f"{sent} of {nbytes} bytes in, {len(got)} bits out, {len(want) // 8 * 8} expected"
     assert got == want[:len(got)], f"{_errors(got, want)} bits differ from the reference"
-    assert got == [int(b) for b in info[:len(got)]], "clean stream decoded with errors"
-    dut._log.info(f"Mode 1 at rate 3/4 with C2 inverted: {len(out)} bytes out, all right")
+    assert got == [int(b) for b in info[:len(got)]], f"{_errors(got, info)} decoded errors"
+    assert not odd, f"uo_out[7:6] changed at edges {odd[:5]}, not a symbol time after a symbol was taken"
+    want_g = st.growth()
+    assert growth == want_g, (f"uo_out[7:6]: {len(growth)} readings for {len(want_g)} symbols, "
+                              f"{sum(growth)} in all for {sum(want_g)}")
+    assert sum(growth) == 2 * n_sent and set(growth) <= {0, 2}, \
+        f"uo_out[7:6] adds up to {sum(growth)} for {n_sent} wrong hard bits (2 each)"
+    dut._log.info(f"Mode 1 at rate 3/4 with C2 inverted: {len(out)} bytes out, all right; "
+                  f"{n_sent} wrong bits sent, uo_out[7:6] 2 for each")
     await base._reset(dut)
 
 
@@ -626,7 +686,7 @@ def _selftest_reference(nsym, flips=None, doubts=None):
         rx[k] ^= (f >> 1 & 1, f & 1)
     for k, d in doubts.items():
         doubt[k] = (d >> 2, d & 3)
-    out, _ = ref.decode(rx, doubt, K, Q, MAG, INIT)
+    out, _ = ref.decode(rx, doubt, K, Q, MAG, INIT, sat=PM_MAX)
     bits = [int(b) for b in out]
     flags, fail = [], 0
     for k, b in enumerate(bits):

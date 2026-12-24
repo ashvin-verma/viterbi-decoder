@@ -348,6 +348,8 @@ async def _decode_mode0(dut, syms):
                 break
         else:
             raise AssertionError(f"rx_sym_ready stuck low after {len(out)} decoded bits")
+        if V2:
+            dut.uio_in.value = 0b0101     # hard decisions: doubt 1 (see HARD_DOUBT in test.py)
         await FallingEdge(dut.clk)
         dut.ui_in.value = 1 | (c1 << 1) | (c0 << 2)
         await FallingEdge(dut.clk)

@@ -187,12 +187,19 @@ _READY_TIMEOUT = (S + D + 200) * _GL_SLACK
 # is checked: see _collect_decoded.
 _UO_NOT_RESET = 0x02 if V2 else 0x00
 
+# Second chip: the doubts on uio_in[3:0] that go with a hard decision. The
+# datasheet asks for 1 (0101): its metrics are 4 bits and saturate, and with
+# doubt 1 throughout that never changes a decoded bit (with 0 it can, after
+# five sure wrong bits in one error event; test_v2 covers that against a
+# saturating model). The tests here are such hosts.
+HARD_DOUBT = 0b0101 if V2 else 0
 
-async def _send_symbol(dut, sym, doubt=0):
+
+async def _send_symbol(dut, sym, doubt=HARD_DOUBT):
     """Wait for ready, then drive one symbol for one cycle.
 
     doubt (second chip): the 2-bit doubt of each code bit, {doubt_c0, doubt_c1},
-    for uio_in[3:0]; 0 = hard decisions."""
+    for uio_in[3:0]."""
     for _ in range(_READY_TIMEOUT):
         await RisingEdge(dut.clk)
         if _get_rx_sym_ready(dut):
@@ -213,7 +220,8 @@ async def _reset(dut, opts=0, ui=0):
 
     opts (second chip): the receive options, uio_in[7:4] = {second code bit
     inverted, rate code}. They are held from before reset until ready has been
-    seen, as the chip asks, and uio_in is 0 after that. ui: ui_in meanwhile."""
+    seen, as the chip asks, and uio_in[3:0] are hard doubts after that (see
+    HARD_DOUBT). ui: ui_in meanwhile."""
     global _ui_in_shadow
     _ui_in_shadow = ui
 
@@ -232,7 +240,7 @@ async def _reset(dut, opts=0, ui=0):
             break
     else:
         raise AssertionError("rx_sym_ready never asserted after reset")
-    dut.uio_in.value = 0
+    dut.uio_in.value = HARD_DOUBT
     # The helpers map X/Z to 0, which would hide X leaking out of the
     # (no longer reset) metric/survivor arrays in gate-level sim.
     assert _uo_defined(dut, ignore=_UO_NOT_RESET), f"uo_out has X/Z after reset: {dut.uo_out.value}"

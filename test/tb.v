@@ -220,13 +220,17 @@ module tb ();
   // the transmitter's parity update while it runs or looks at P[31].
   wire        chk_rd = chk_lent ? (dut.u_core.lend_run | ~dut.g_txmem.u_par.busy)
                                 : (chk_sweep & ~dut.u_core.first);
-  // The two results of this cycle's butterfly, not cut to the metric width.
+  // The two results of this cycle's butterfly, not cut to the metric width,
+  // and the largest metric its width W holds.
   wire signed [8:0] chk_nx0 = $signed({4'b0, dut.u_core.dn0 ? dut.u_core.in1 : dut.u_core.in0})
                             + $signed({6'b0, dut.u_core.dn0 ? dut.u_core.bm_n : dut.u_core.bm_e})
                             - $signed({7'b0, dut.u_core.delta});
   wire signed [8:0] chk_nx1 = $signed({4'b0, dut.u_core.dn1 ? dut.u_core.in0 : dut.u_core.in1})
                             + $signed({6'b0, dut.u_core.dn1 ? dut.u_core.bm_n : dut.u_core.bm_e})
                             - $signed({7'b0, dut.u_core.delta});
+  wire signed [9:0] chk_wmax = (10'sd1 <<< dut.u_core.W) - 10'sd1;
+  wire signed [9:0] chk_sat0 = (chk_nx0 > chk_wmax) ? chk_wmax : chk_nx0;
+  wire signed [9:0] chk_sat1 = (chk_nx1 > chk_wmax) ? chk_wmax : chk_nx1;
 
   reg         chk_w_ev_q = 0, chk_w_od_q = 0, chk_w_row_q = 0, chk_lent_q = 0;
   reg  [15:0] chk_a_q = 0, chk_row_q = 0;
@@ -283,12 +287,16 @@ module tb ();
       // The row counters are digits.
       if (dut.u_core.p > 5 || dut.u_core.q > 3 || dut.u_core.tb_p > 5)
         core_check_fail("row counter off its digits");
-      // A metric never leaves 0 .. (SPREAD + 1) * MAG = 27 (5 bits hold 31).
-      if (chk_sweep && (chk_nx0 < 0 || chk_nx0 > 27 || chk_nx1 < 0 || chk_nx1 > 27)) begin
+      // A metric never goes below 0, and one above what its width holds is
+      // written as all ones (PMW: saturating metrics).
+      if (chk_sweep && (chk_nx0 < 0 || chk_nx1 < 0)) begin
         if (!core_check_off && core_check_errors < 10)
           $display("metrics %0d %0d", chk_nx0, chk_nx1);
-        core_check_fail("metric outside 0 .. (SPREAD + 1) * MAG");
+        core_check_fail("metric below 0");
       end
+      if (chk_sweep && ($signed({1'b0, dut.u_core.nx0}) != chk_sat0 ||
+                        $signed({1'b0, dut.u_core.nx1}) != chk_sat1))
+        core_check_fail("metric not saturated at the top of its width");
       // One decoded bit per traceback burst, none lost and none extra.
       if (dut.u_core.commit && dut.u_core.warm_nx) chk_starts <= chk_starts + 1;
       if (dut.u_core.out_v) chk_bits <= chk_bits + 1;
