@@ -248,9 +248,12 @@ module viterbi_core_ip #(
       best_m <= cand; best_bank <= pick1; best_n <= wr_cnt;
     end
   end
+  // No metric of MAG or less in a whole sweep cannot happen in normal running (the minimum is at most
+  // MAG), only after an upset. Then every metric is above MAG, so taking MAG off is safe, and it brings
+  // them back down: with saturating metrics nothing else would (they stay pinned at the top).
   always_ff @(posedge clk or posedge rst) begin
     if (rst)         delta <= '0;
-    else if (commit) delta <= best_m;
+    else if (commit) delta <= best_v ? best_m : DW'(MAG);
   end
   assign sym_cost = best_m;
   assign sym_done = commit;
