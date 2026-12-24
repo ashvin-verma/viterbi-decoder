@@ -91,9 +91,11 @@ module vit_buf #(
   endgenerate
 `elsif VITERBI_SKY130
   generate
-    if (DRIVE >= 4) begin : g_x4
+    // Drive 3 becomes buf_4: the library has no buf_3, and its edge limit
+    // (0.75 ns) leaves buf_2 too weak for a piece of a row (measured).
+    if (DRIVE >= 3) begin : g_x4
       sky130_fd_sc_hd__buf_4 u_g (.A(a), .X(z));
-    end else if (DRIVE >= 2) begin : g_x2
+    end else if (DRIVE == 2) begin : g_x2
       sky130_fd_sc_hd__buf_2 u_g (.A(a), .X(z));
     end else begin : g_x1
       sky130_fd_sc_hd__buf_1 u_g (.A(a), .X(z));
@@ -112,7 +114,7 @@ module vit_and2 (
 `ifdef VITERBI_GF180
   gf180mcu_fd_sc_mcu7t5v0__and2_2 u_g (.A1(a), .A2(b), .Z(z));
 `elsif VITERBI_SKY130
-  sky130_fd_sc_hd__and2_1 u_g (.A(a), .B(b), .X(z));
+  sky130_fd_sc_hd__and2_4 u_g (.A(a), .B(b), .X(z));
 `else
   assign z = a & b;
 `endif
@@ -175,7 +177,8 @@ module vit_word #(
     end
   endgenerate
 `elsif VITERBI_SKY130
-  sky130_fd_sc_hd__and2_1 u_en (.A(pulse), .B(sel), .X(en_w));
+  // and2_2: twice the drive of and2_1 with the same input load on the pulse.
+  sky130_fd_sc_hd__and2_2 u_en (.A(pulse), .B(sel), .X(en_w));
   generate
     for (b = 0; b < W; b = b + 1) begin : g_bit
 `ifdef VITERBI_SKY130_MUXLATCH
