@@ -1,0 +1,141 @@
+=== run.sh
+flops pack=2 gaps=0 PMW=3 | K=7 Q=r33 hard clean: 3000 symbols, 2962 bits ou | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+flops pack=2 gaps=0 PMW=3 | K=7 Q=r33 hard 4: 3000 symbols, 2962 bits out | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+flops pack=2 gaps=0 PMW=3 | K=7 Q=r33 hard 1: 3000 symbols, 2962 bits out | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+flops pack=2 gaps=0 PMW=3 | K=7 Q=r33 hard random: 3000 symbols, 2962 bits o | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+flops pack=2 gaps=0 PMW=3 | K=7 Q=r33 hard burst: 3000 symbols, 2962 bits ou | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+flops pack=2 gaps=0 PMW=4 | K=7 Q=r33 soft clean: 3000 symbols, 2962 bits ou | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+flops pack=2 gaps=0 PMW=4 | K=7 Q=r33 soft 4: 3000 symbols, 2962 bits out | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+flops pack=2 gaps=0 PMW=4 | K=7 Q=r33 soft 1: 3000 symbols, 2962 bits out | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+flops pack=2 gaps=0 PMW=4 model saturates | K=7 Q=r33 soft 1: 3000 symbols, 2962 bits out | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+flops pack=2 gaps=0 PMW=4 model saturates | K=7 Q=r33 soft random: 3000 symbols, 2962 bits o | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+flops pack=2 gaps=0 PMW=4 model saturates | K=7 Q=r33 soft burst: 3000 symbols, 2962 bits ou | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+flops pack=2 gaps=0 PMW=4 | K=7 Q=r33 soft burst2: 3000 symbols, 2962 bits o | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+flops pack=0 gaps=1 PMW=3 | K=7 Q=5 hard burst: 3000 symbols, 2965 bits out | PASS bits 2965/2965 mismatches 0, clocks/symbol 36.06
+flops pack=0 gaps=0 PMW=0 | K=5 Q=2 soft 2: 3000 symbols, 2989 bits out | PASS bits 2989/2989 mismatches 0, clocks/symbol 10.00
+flops pack=0 gaps=0 PMW=0 | K=9 Q=4 soft 2: 1500 symbols, 1461 bits out | PASS bits 1461/1461 mismatches 0, clocks/symbol 130.00
+flops pack=0 gaps=1 PMW=0 | K=9 Q=5 hard random: 1500 symbols, 1453 bits out | PASS bits 1453/1453 mismatches 0, clocks/symbol 132.09
+VITERBI_LATCH pack=0 gaps=0 PMW=0 | K=7 Q=4 hard clean: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=0 | K=7 Q=4 soft clean: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=0 | K=7 Q=4 hard 4: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=0 | K=7 Q=4 soft 4: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=0 | K=7 Q=4 hard 1: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=0 | K=7 Q=4 soft 1: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=0 | K=7 Q=4 hard random: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=0 | K=7 Q=4 soft random: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=1 PMW=0 | K=7 Q=5 soft 2: 3000 symbols, 2965 bits out | PASS bits 2965/2965 mismatches 0, clocks/symbol 36.06
+VITERBI_LATCH pack=0 gaps=0 PMW=0 | K=7 Q=3 hard 3: 2000 symbols, 1977 bits out | PASS bits 1977/1977 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=0 PMW=0 | K=7 Q=r33 hard 4: 3000 symbols, 2962 bits out | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=0 PMW=0 | K=7 Q=r33 soft random: 3000 symbols, 2962 bits o | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=1 PMW=0 | K=7 Q=r33 soft 2: 3000 symbols, 2962 bits out | PASS bits 2962/2962 mismatches 0, clocks/symbol 36.06
+VITERBI_LATCH pack=1 gaps=0 PMW=0 | K=7 Q=4 soft 3: 2000 symbols, 1971 bits out | PASS bits 1971/1971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=3 | K=7 Q=4 hard clean: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=3 | K=7 Q=4 hard 4: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=3 | K=7 Q=4 hard 1: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=3 | K=7 Q=4 hard random: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=3 | K=7 Q=4 hard burst: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=4 | K=7 Q=4 soft clean: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=4 | K=7 Q=4 soft 4: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=4 | K=7 Q=4 soft 1: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=4 model saturates | K=7 Q=4 soft 1: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=4 model saturates | K=7 Q=4 soft random: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=4 model saturates | K=7 Q=4 soft burst: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=0 PMW=4 | K=7 Q=4 soft burst2: 3000 symbols, 2971 bits out | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=0 PMW=3 | K=7 Q=r33 hard clean: 3000 symbols, 2962 bits ou | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=0 PMW=3 | K=7 Q=r33 hard 4: 3000 symbols, 2962 bits out | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=0 PMW=3 | K=7 Q=r33 hard 1: 3000 symbols, 2962 bits out | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=0 PMW=3 | K=7 Q=r33 hard random: 3000 symbols, 2962 bits o | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=0 PMW=3 | K=7 Q=r33 hard burst: 3000 symbols, 2962 bits ou | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=0 PMW=4 | K=7 Q=r33 soft clean: 3000 symbols, 2962 bits ou | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=0 PMW=4 | K=7 Q=r33 soft 4: 3000 symbols, 2962 bits out | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=0 PMW=4 | K=7 Q=r33 soft 1: 3000 symbols, 2962 bits out | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=0 PMW=4 model saturates | K=7 Q=r33 soft 1: 3000 symbols, 2962 bits out | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=0 PMW=4 model saturates | K=7 Q=r33 soft random: 3000 symbols, 2962 bits o | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=0 PMW=4 model saturates | K=7 Q=r33 soft burst: 3000 symbols, 2962 bits ou | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=0 PMW=4 | K=7 Q=r33 soft burst2: 3000 symbols, 2962 bits o | PASS bits 2962/2962 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=1 PMW=3 | K=7 Q=5 hard burst: 3000 symbols, 2965 bits out | PASS bits 2965/2965 mismatches 0, clocks/symbol 36.06
+VITERBI_LATCH pack=0 gaps=0 PMW=0 | K=5 Q=2 soft 2: 3000 symbols, 2989 bits out | PASS bits 2989/2989 mismatches 0, clocks/symbol 10.00
+VITERBI_LATCH pack=0 gaps=0 PMW=0 | K=9 Q=4 soft 2: 1500 symbols, 1461 bits out | PASS bits 1461/1461 mismatches 0, clocks/symbol 130.00
+VITERBI_LATCH pack=0 gaps=1 PMW=0 | K=9 Q=5 hard random: 1500 symbols, 1453 bits out | PASS bits 1453/1453 mismatches 0, clocks/symbol 132.09
+84 runs
+ALL PASS
+=== run_top.sh
+rate code 0 gaps=0 |  1500 symbols, 1462 bits out, BER vs sent 0.00e+00, peak stored metric | PASS bits 1462/1462 mismatches 0 oe=00
+rate code 0 gaps=1 |  1500 symbols, 1462 bits out, BER vs sent 5.15e-01, peak stored metric | PASS bits 1462/1462 mismatches 0 oe=00
+rate code 0 gaps=0 |  1500 symbols, 1462 bits out, BER vs sent 2.94e-02, peak stored metric | PASS bits 1462/1462 mismatches 0 oe=00
+rate code 1 gaps=0 |  1500 symbols, 1462 bits out, BER vs sent 8.21e-03, peak stored metric | PASS bits 1462/1462 mismatches 0 oe=00
+rate code 2 gaps=1 |  1500 symbols, 1462 bits out, BER vs sent 0.00e+00, peak stored metric | PASS bits 1462/1462 mismatches 0 oe=00
+rate code 3 gaps=0 |  1500 symbols, 1462 bits out, BER vs sent 2.74e-03, peak stored metric | PASS bits 1462/1462 mismatches 0 oe=00
+rate code 4 gaps=0 |  1500 symbols, 1462 bits out, BER vs sent 6.16e-03, peak stored metric | PASS bits 1462/1462 mismatches 0 oe=00
+rate code 4 gaps=1 |  1500 symbols, 1462 bits out, BER vs sent 5.09e-01, peak stored metric | PASS bits 1462/1462 mismatches 0 oe=00
+rate code 1 gaps=0 |  1500 symbols, 1462 bits out, BER vs sent 5.01e-01, peak stored metric | PASS bits 1462/1462 mismatches 0 oe=00
+rate code 2 gaps=0 |  1500 symbols, 1462 bits out, BER vs sent 4.78e-01, peak stored metric | PASS bits 1462/1462 mismatches 0 oe=00
+rate code 3 gaps=0 |  1500 symbols, 1462 bits out, BER vs sent 4.68e-01, peak stored metric | PASS bits 1462/1462 mismatches 0 oe=00
+11 runs
+ALL PASS
+=== run_bist.sh
+PASS case 0: 1460 bits, pass=1 fail=0 mismatches=0
+PASS case 1: 1460 bits, pass=1 fail=0 mismatches=0
+PASS case 2: 1460 bits, pass=0 fail=1 mismatches=9
+ALL PASS
+=== run_cells.sh
+VITERBI_GF180 pack=0 gaps=1 | K=7 Q=4 soft 2: 2000 symbols, 1971 bits out | PASS bits 1971/1971 mismatches 0, clocks/symbol 36.09
+VITERBI_LATCH pack=0 gaps=0 | K=7 Q=4 hard random: 2000 symbols, 1971 bits out | PASS bits 1971/1971 mismatches 0, clocks/symbol 34.00
+VITERBI_GF180 pack=0 gaps=0 | K=7 Q=5 soft random: 2000 symbols, 1965 bits out | PASS bits 1965/1965 mismatches 0, clocks/symbol 34.00
+VITERBI_SKY130 pack=0 gaps=1 | K=7 Q=4 soft 2: 2000 symbols, 1971 bits out | PASS bits 1971/1971 mismatches 0, clocks/symbol 36.09
+VITERBI_SKY130 pack=0 gaps=0 | K=7 Q=4 hard random: 2000 symbols, 1971 bits out | PASS bits 1971/1971 mismatches 0, clocks/symbol 34.00
+VITERBI_GF180 pack=2 gaps=1 | K=7 Q=r33 soft 2: 2000 symbols, 1962 bits out | PASS bits 1962/1962 mismatches 0, clocks/symbol 36.09
+VITERBI_GF180 pack=2 gaps=0 | K=7 Q=r33 hard random: 2000 symbols, 1962 bits o | PASS bits 1962/1962 mismatches 0, clocks/symbol 34.00
+VITERBI_SKY130 pack=2 gaps=1 | K=7 Q=r33 soft 2: 2000 symbols, 1962 bits out | PASS bits 1962/1962 mismatches 0, clocks/symbol 36.09
+VITERBI_SKY130 pack=2 gaps=0 | K=7 Q=r33 hard random: 2000 symbols, 1962 bits o | PASS bits 1962/1962 mismatches 0, clocks/symbol 34.00
+VITERBI_SKY130+VITERBI_SKY130_MUXLATCH pack=2 gaps=1 | K=7 Q=r33 soft 2: 2000 symbols, 1962 bits out | PASS bits 1962/1962 mismatches 0, clocks/symbol 36.09
+VITERBI_SKY130+VITERBI_SKY130_MUXLATCH pack=2 gaps=0 | K=7 Q=r33 hard random: 2000 symbols, 1962 bits o | PASS bits 1962/1962 mismatches 0, clocks/symbol 34.00
+11 runs
+ALL PASS
+=== run_tx.sh 
+flops | PASS rs=1 rand=1 rate=0 stall=0: symbols 6216 vs 6216, mismatches 0
+flops | PASS rs=1 rand=0 rate=2 stall=1: symbols 6216 vs 6216, mismatches 0
+flops | PASS rs=1 rand=1 rate=4 stall=1: symbols 6216 vs 6216, mismatches 0
+flops | PASS rs=0 rand=1 rate=0 stall=0: symbols 1536 vs 1536, mismatches 0
+ALL PASS
+=== run_tx.sh VITERBI_GF180
+VITERBI_GF180 | PASS rs=1 rand=1 rate=0 stall=0: symbols 6216 vs 6216, mismatches 0
+VITERBI_GF180 | PASS rs=1 rand=0 rate=2 stall=1: symbols 6216 vs 6216, mismatches 0
+VITERBI_GF180 | PASS rs=1 rand=1 rate=4 stall=1: symbols 6216 vs 6216, mismatches 0
+VITERBI_GF180 | PASS rs=0 rand=1 rate=0 stall=0: symbols 1536 vs 1536, mismatches 0
+ALL PASS
+=== run_tx.sh VITERBI_LATCH
+VITERBI_LATCH | PASS rs=1 rand=1 rate=0 stall=0: symbols 6216 vs 6216, mismatches 0
+VITERBI_LATCH | PASS rs=1 rand=0 rate=2 stall=1: symbols 6216 vs 6216, mismatches 0
+VITERBI_LATCH | PASS rs=1 rand=1 rate=4 stall=1: symbols 6216 vs 6216, mismatches 0
+VITERBI_LATCH | PASS rs=0 rand=1 rate=0 stall=0: symbols 1536 vs 1536, mismatches 0
+ALL PASS
+=== test/surv/run.sh cells
+VITERBI_GF180 pack=2 gaps=1 | K=7 ROWS=26 NDEC=1 soft 2: 2000 symbols, 1969 bits | PASS bits 1969/1969 mismatches 0, clocks/symbol 36.09
+VITERBI_GF180 pack=0 gaps=0 | K=7 ROWS=24 NDEC=1 soft random: 2000 symbols, 1971 b | PASS bits 1971/1971 mismatches 0, clocks/symbol 34.00
+VITERBI_GF180 pack=1 gaps=0 | K=7 ROWS=44 NDEC=2 soft 3: 2000 symbols, 1952 bits | PASS bits 1952/1952 mismatches 0, clocks/symbol 34.00
+VITERBI_SKY130 pack=2 gaps=1 | K=7 ROWS=26 NDEC=1 soft 2: 2000 symbols, 1969 bits | PASS bits 1969/1969 mismatches 0, clocks/symbol 36.09
+VITERBI_SKY130 pack=0 gaps=0 | K=7 ROWS=24 NDEC=1 soft random: 2000 symbols, 1971 b | PASS bits 1971/1971 mismatches 0, clocks/symbol 34.00
+VITERBI_SKY130 pack=1 gaps=0 | K=7 ROWS=44 NDEC=2 soft 3: 2000 symbols, 1952 bits | PASS bits 1952/1952 mismatches 0, clocks/symbol 34.00
+VITERBI_SKY130+VITERBI_SKY130_MUXLATCH pack=2 gaps=1 | K=7 ROWS=26 NDEC=1 soft 2: 2000 symbols, 1969 bits | PASS bits 1969/1969 mismatches 0, clocks/symbol 36.09
+VITERBI_SKY130+VITERBI_SKY130_MUXLATCH pack=0 gaps=0 | K=7 ROWS=24 NDEC=1 soft random: 2000 symbols, 1971 b | PASS bits 1971/1971 mismatches 0, clocks/symbol 34.00
+VITERBI_SKY130+VITERBI_SKY130_MUXLATCH pack=1 gaps=0 | K=7 ROWS=44 NDEC=2 soft 3: 2000 symbols, 1952 bits | PASS bits 1952/1952 mismatches 0, clocks/symbol 34.00
+9 runs
+ALL PASS
+=== test/surv/run.sh smoke
+flops pack=1 gaps=0 | K=7 ROWS=24 NDEC=1 soft 4: 3000 symbols, 2971 bits | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=1 gaps=1 | K=7 ROWS=26 NDEC=1 soft 2: 3000 symbols, 2969 bits | PASS bits 2969/2969 mismatches 0, clocks/symbol 36.06
+VITERBI_LATCH pack=1 gaps=0 | K=7 ROWS=44 NDEC=2 soft 2: 3000 symbols, 2952 bits | PASS bits 2952/2952 mismatches 0, clocks/symbol 34.00
+flops pack=0 gaps=0 | K=7 ROWS=68 NDEC=2 soft 3: 3000 symbols, 2928 bits | PASS bits 2928/2928 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=0 gaps=1 | K=7 ROWS=9 NDEC=3 soft 3: 2000 symbols, 1989 bits | PASS bits 1989/1989 mismatches 0, clocks/symbol 36.09
+flops pack=1 gaps=0 | K=6 ROWS=15 NDEC=1 soft random: 2000 symbols, 1981 b | PASS bits 1981/1981 mismatches 0, clocks/symbol 18.00
+VITERBI_LATCH pack=1 gaps=1 | K=7 ROWS=31 NDEC=1 hard random: 3000 symbols, 2964 b | PASS bits 2964/2964 mismatches 0, clocks/symbol 36.06
+flops pack=1 gaps=0 | K=7 ROWS=90 NDEC=3 soft random: 3000 symbols, 2907 b | PASS bits 2907/2907 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=1 | K=7 ROWS=26 NDEC=1 soft 2: 3000 symbols, 2969 bits | PASS bits 2969/2969 mismatches 0, clocks/symbol 36.06
+flops pack=2 gaps=0 | K=7 ROWS=24 NDEC=1 hard random: 3000 symbols, 2971 b | PASS bits 2971/2971 mismatches 0, clocks/symbol 34.00
+flops pack=2 gaps=0 | K=7 ROWS=44 NDEC=2 soft random: 3000 symbols, 2952 b | PASS bits 2952/2952 mismatches 0, clocks/symbol 34.00
+flops pack=2 gaps=0 | K=7 ROWS=26 NDEC=1 soft clean: 3000 symbols, 2969 bi | PASS bits 2969/2969 mismatches 0, clocks/symbol 34.00
+VITERBI_LATCH pack=2 gaps=0 | K=6 ROWS=15 NDEC=1 soft 3: 2000 symbols, 1981 bits | PASS bits 1981/1981 mismatches 0, clocks/symbol 18.00
+13 runs
+ALL PASS
+== end

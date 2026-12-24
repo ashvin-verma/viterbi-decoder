@@ -1,0 +1,143 @@
+RAW rate 23 ebn0 5.250 chanbits 45000000 raw_ber 1.729429e-02
+BER rate 23 ebn0 5.250 cfg h D 16 bits 30000000 err 211805 ber 7.0602e-03 relse 0.0059 maxstored 5.000
+BER rate 23 ebn0 5.250 cfg h D 20 bits 30000000 err 135238 ber 4.5079e-03 relse 0.0075 maxstored 5.000
+BER rate 23 ebn0 5.250 cfg h D 24 bits 30000000 err 95397 ber 3.1799e-03 relse 0.0089 maxstored 5.000
+BER rate 23 ebn0 5.250 cfg h D 28 bits 30000000 err 68822 ber 2.2941e-03 relse 0.0104 maxstored 5.000
+BER rate 23 ebn0 5.250 cfg h D 32 bits 30000000 err 50942 ber 1.6981e-03 relse 0.0125 maxstored 5.000
+BER rate 23 ebn0 5.250 cfg h D 40 bits 30000000 err 34520 ber 1.1507e-03 relse 0.0163 maxstored 5.000
+BER rate 23 ebn0 5.250 cfg h D 48 bits 30000000 err 28056 ber 9.3520e-04 relse 0.0190 maxstored 5.000
+BER rate 23 ebn0 5.250 cfg h D 64 bits 30000000 err 24679 ber 8.2263e-04 relse 0.0209 maxstored 5.000
+BER rate 23 ebn0 5.250 cfg h D 96 bits 30000000 err 23990 ber 7.9967e-04 relse 0.0214 maxstored 5.000
+BER rate 23 ebn0 5.250 cfg h D 128 bits 30000000 err 23978 ber 7.9927e-04 relse 0.0214 maxstored 5.000
+RAW rate 23 ebn0 5.500 chanbits 45000000 raw_ber 1.482276e-02
+BER rate 23 ebn0 5.500 cfg h D 16 bits 30000000 err 137445 ber 4.5815e-03 relse 0.0069 maxstored 5.000
+BER rate 23 ebn0 5.500 cfg h D 20 bits 30000000 err 82898 ber 2.7633e-03 relse 0.0089 maxstored 5.000
+BER rate 23 ebn0 5.500 cfg h D 24 bits 30000000 err 56234 ber 1.8745e-03 relse 0.0109 maxstored 5.000
+BER rate 23 ebn0 5.500 cfg h D 28 bits 30000000 err 38988 ber 1.2996e-03 relse 0.0133 maxstored 5.000
+BER rate 23 ebn0 5.500 cfg h D 32 bits 30000000 err 27663 ber 9.2210e-04 relse 0.0164 maxstored 5.000
+BER rate 23 ebn0 5.500 cfg h D 40 bits 30000000 err 17667 ber 5.8890e-04 relse 0.0218 maxstored 5.000
+BER rate 23 ebn0 5.500 cfg h D 48 bits 30000000 err 14168 ber 4.7227e-04 relse 0.0254 maxstored 5.000
+BER rate 23 ebn0 5.500 cfg h D 64 bits 30000000 err 12644 ber 4.2147e-04 relse 0.0279 maxstored 5.000
+BER rate 23 ebn0 5.500 cfg h D 96 bits 30000000 err 12346 ber 4.1153e-04 relse 0.0285 maxstored 5.000
+BER rate 23 ebn0 5.500 cfg h D 128 bits 30000000 err 12338 ber 4.1127e-04 relse 0.0286 maxstored 5.000
+RAW rate 23 ebn0 5.750 chanbits 45000000 raw_ber 1.261107e-02
+BER rate 23 ebn0 5.750 cfg h D 16 bits 30000000 err 88832 ber 2.9611e-03 relse 0.0085 maxstored 5.000
+BER rate 23 ebn0 5.750 cfg h D 20 bits 30000000 err 49952 ber 1.6651e-03 relse 0.0116 maxstored 5.000
+BER rate 23 ebn0 5.750 cfg h D 24 bits 30000000 err 32269 ber 1.0756e-03 relse 0.0143 maxstored 5.000
+BER rate 23 ebn0 5.750 cfg h D 28 bits 30000000 err 21342 ber 7.1140e-04 relse 0.0177 maxstored 5.000
+BER rate 23 ebn0 5.750 cfg h D 32 bits 30000000 err 14462 ber 4.8207e-04 relse 0.0224 maxstored 5.000
+BER rate 23 ebn0 5.750 cfg h D 40 bits 30000000 err 8864 ber 2.9547e-04 relse 0.0301 maxstored 5.000
+BER rate 23 ebn0 5.750 cfg h D 48 bits 30000000 err 6871 ber 2.2903e-04 relse 0.0361 maxstored 5.000
+BER rate 23 ebn0 5.750 cfg h D 64 bits 30000000 err 6100 ber 2.0333e-04 relse 0.0392 maxstored 5.000
+BER rate 23 ebn0 5.750 cfg h D 96 bits 30000000 err 6027 ber 2.0090e-04 relse 0.0398 maxstored 5.000
+BER rate 23 ebn0 5.750 cfg h D 128 bits 30000000 err 6027 ber 2.0090e-04 relse 0.0398 maxstored 5.000
+RAW rate 23 ebn0 6.000 chanbits 46665008 raw_ber 1.060994e-02
+BER rate 23 ebn0 6.000 cfg h D 16 bits 31040000 err 56312 ber 1.8142e-03 relse 0.0097 maxstored 5.000
+BER rate 23 ebn0 6.000 cfg h D 20 bits 31040000 err 29057 ber 9.3611e-04 relse 0.0138 maxstored 5.000
+BER rate 23 ebn0 6.000 cfg h D 24 bits 31040000 err 17950 ber 5.7829e-04 relse 0.0173 maxstored 5.000
+BER rate 23 ebn0 6.000 cfg h D 28 bits 31040000 err 11265 ber 3.6292e-04 relse 0.0218 maxstored 5.000
+BER rate 23 ebn0 6.000 cfg h D 32 bits 31040000 err 7064 ber 2.2758e-04 relse 0.0287 maxstored 5.000
+BER rate 23 ebn0 6.000 cfg h D 40 bits 31040000 err 4284 ber 1.3802e-04 relse 0.0397 maxstored 5.000
+BER rate 23 ebn0 6.000 cfg h D 48 bits 31040000 err 3385 ber 1.0905e-04 relse 0.0478 maxstored 5.000
+BER rate 23 ebn0 6.000 cfg h D 64 bits 31040000 err 3062 ber 9.8647e-05 relse 0.0523 maxstored 5.000
+BER rate 23 ebn0 6.000 cfg h D 96 bits 31040000 err 3023 ber 9.7390e-05 relse 0.0524 maxstored 5.000
+BER rate 23 ebn0 6.000 cfg h D 128 bits 31040000 err 3023 ber 9.7390e-05 relse 0.0524 maxstored 5.000
+RAW rate 23 ebn0 6.250 chanbits 96262448 raw_ber 8.855748e-03
+BER rate 23 ebn0 6.250 cfg h D 16 bits 64160000 err 72215 ber 1.1255e-03 relse 0.0082 maxstored 5.000
+BER rate 23 ebn0 6.250 cfg h D 20 bits 64160000 err 34146 ber 5.3220e-04 relse 0.0121 maxstored 5.000
+BER rate 23 ebn0 6.250 cfg h D 24 bits 64160000 err 20086 ber 3.1306e-04 relse 0.0153 maxstored 5.000
+BER rate 23 ebn0 6.250 cfg h D 28 bits 64160000 err 11936 ber 1.8603e-04 relse 0.0200 maxstored 5.000
+BER rate 23 ebn0 6.250 cfg h D 32 bits 64160000 err 7201 ber 1.1224e-04 relse 0.0273 maxstored 5.000
+BER rate 23 ebn0 6.250 cfg h D 40 bits 64160000 err 4161 ber 6.4853e-05 relse 0.0394 maxstored 5.000
+BER rate 23 ebn0 6.250 cfg h D 48 bits 64160000 err 3343 ber 5.2104e-05 relse 0.0461 maxstored 5.000
+BER rate 23 ebn0 6.250 cfg h D 64 bits 64160000 err 3086 ber 4.8099e-05 relse 0.0498 maxstored 5.000
+BER rate 23 ebn0 6.250 cfg h D 96 bits 64160000 err 3079 ber 4.7989e-05 relse 0.0501 maxstored 5.000
+BER rate 23 ebn0 6.250 cfg h D 128 bits 64160000 err 3079 ber 4.7989e-05 relse 0.0501 maxstored 5.000
+RAW rate 23 ebn0 6.500 chanbits 195357264 raw_ber 7.316293e-03
+BER rate 23 ebn0 6.500 cfg h D 16 bits 130160000 err 91556 ber 7.0341e-04 relse 0.0068 maxstored 5.000
+BER rate 23 ebn0 6.500 cfg h D 20 bits 130160000 err 39733 ber 3.0526e-04 relse 0.0109 maxstored 5.000
+BER rate 23 ebn0 6.500 cfg h D 24 bits 130160000 err 22826 ber 1.7537e-04 relse 0.0139 maxstored 5.000
+BER rate 23 ebn0 6.500 cfg h D 28 bits 130160000 err 13196 ber 1.0138e-04 relse 0.0188 maxstored 5.000
+BER rate 23 ebn0 6.500 cfg h D 32 bits 130160000 err 7717 ber 5.9289e-05 relse 0.0262 maxstored 5.000
+BER rate 23 ebn0 6.500 cfg h D 40 bits 130160000 err 4338 ber 3.3328e-05 relse 0.0376 maxstored 5.000
+BER rate 23 ebn0 6.500 cfg h D 48 bits 130160000 err 3508 ber 2.6951e-05 relse 0.0436 maxstored 5.000
+BER rate 23 ebn0 6.500 cfg h D 64 bits 130160000 err 3230 ber 2.4816e-05 relse 0.0463 maxstored 5.000
+BER rate 23 ebn0 6.500 cfg h D 96 bits 130160000 err 3218 ber 2.4723e-05 relse 0.0465 maxstored 5.000
+BER rate 23 ebn0 6.500 cfg h D 128 bits 130160000 err 3218 ber 2.4723e-05 relse 0.0465 maxstored 5.000
+RAW rate 23 ebn0 6.750 chanbits 379201548 raw_ber 6.004422e-03
+BER rate 23 ebn0 6.750 cfg h D 16 bits 252800000 err 106503 ber 4.2129e-04 relse 0.0061 maxstored 5.000
+BER rate 23 ebn0 6.750 cfg h D 20 bits 252800000 err 41363 ber 1.6362e-04 relse 0.0104 maxstored 5.000
+BER rate 23 ebn0 6.750 cfg h D 24 bits 252800000 err 22588 ber 8.9351e-05 relse 0.0135 maxstored 5.000
+BER rate 23 ebn0 6.750 cfg h D 28 bits 252800000 err 12291 ber 4.8619e-05 relse 0.0184 maxstored 5.000
+BER rate 23 ebn0 6.750 cfg h D 32 bits 252800000 err 6693 ber 2.6475e-05 relse 0.0269 maxstored 5.000
+BER rate 23 ebn0 6.750 cfg h D 40 bits 252800000 err 3611 ber 1.4284e-05 relse 0.0406 maxstored 5.000
+BER rate 23 ebn0 6.750 cfg h D 48 bits 252800000 err 2968 ber 1.1741e-05 relse 0.0475 maxstored 5.000
+BER rate 23 ebn0 6.750 cfg h D 64 bits 252800000 err 2818 ber 1.1147e-05 relse 0.0500 maxstored 5.000
+BER rate 23 ebn0 6.750 cfg h D 96 bits 252800000 err 2813 ber 1.1127e-05 relse 0.0501 maxstored 5.000
+BER rate 23 ebn0 6.750 cfg h D 128 bits 252800000 err 2813 ber 1.1127e-05 relse 0.0501 maxstored 5.000
+RAW rate 23 ebn0 7.000 chanbits 450000000 raw_ber 4.874958e-03
+BER rate 23 ebn0 7.000 cfg h D 16 bits 300000000 err 75461 ber 2.5154e-04 relse 0.0069 maxstored 5.000
+BER rate 23 ebn0 7.000 cfg h D 20 bits 300000000 err 26191 ber 8.7303e-05 relse 0.0126 maxstored 5.000
+BER rate 23 ebn0 7.000 cfg h D 24 bits 300000000 err 13774 ber 4.5913e-05 relse 0.0167 maxstored 5.000
+BER rate 23 ebn0 7.000 cfg h D 28 bits 300000000 err 7179 ber 2.3930e-05 relse 0.0232 maxstored 5.000
+BER rate 23 ebn0 7.000 cfg h D 32 bits 300000000 err 3613 ber 1.2043e-05 relse 0.0353 maxstored 5.000
+BER rate 23 ebn0 7.000 cfg h D 40 bits 300000000 err 1969 ber 6.5633e-06 relse 0.0533 maxstored 5.000
+BER rate 23 ebn0 7.000 cfg h D 48 bits 300000000 err 1658 ber 5.5267e-06 relse 0.0608 maxstored 5.000
+BER rate 23 ebn0 7.000 cfg h D 64 bits 300000000 err 1592 ber 5.3067e-06 relse 0.0626 maxstored 5.000
+BER rate 23 ebn0 7.000 cfg h D 96 bits 300000000 err 1591 ber 5.3033e-06 relse 0.0626 maxstored 5.000
+BER rate 23 ebn0 7.000 cfg h D 128 bits 300000000 err 1591 ber 5.3033e-06 relse 0.0626 maxstored 5.000
+RAW rate 23 ebn0 7.250 chanbits 450000000 raw_ber 3.903304e-03
+BER rate 23 ebn0 7.250 cfg h D 16 bits 300000000 err 43246 ber 1.4415e-04 relse 0.0087 maxstored 5.000
+BER rate 23 ebn0 7.250 cfg h D 20 bits 300000000 err 12900 ber 4.3000e-05 relse 0.0177 maxstored 5.000
+BER rate 23 ebn0 7.250 cfg h D 24 bits 300000000 err 6608 ber 2.2027e-05 relse 0.0233 maxstored 5.000
+BER rate 23 ebn0 7.250 cfg h D 28 bits 300000000 err 3274 ber 1.0913e-05 relse 0.0326 maxstored 5.000
+BER rate 23 ebn0 7.250 cfg h D 32 bits 300000000 err 1528 ber 5.0933e-06 relse 0.0505 maxstored 5.000
+BER rate 23 ebn0 7.250 cfg h D 40 bits 300000000 err 779 ber 2.5967e-06 relse 0.0788 maxstored 5.000
+BER rate 23 ebn0 7.250 cfg h D 48 bits 300000000 err 646 ber 2.1533e-06 relse 0.0918 maxstored 5.000
+BER rate 23 ebn0 7.250 cfg h D 64 bits 300000000 err 616 ber 2.0533e-06 relse 0.0953 maxstored 5.000
+BER rate 23 ebn0 7.250 cfg h D 96 bits 300000000 err 616 ber 2.0533e-06 relse 0.0953 maxstored 5.000
+BER rate 23 ebn0 7.250 cfg h D 128 bits 300000000 err 616 ber 2.0533e-06 relse 0.0953 maxstored 5.000
+RAW rate 23 ebn0 7.500 chanbits 450000000 raw_ber 3.088684e-03
+BER rate 23 ebn0 7.500 cfg h D 16 bits 300000000 err 24572 ber 8.1907e-05 relse 0.0110 maxstored 5.000
+BER rate 23 ebn0 7.500 cfg h D 20 bits 300000000 err 6462 ber 2.1540e-05 relse 0.0241 maxstored 5.000
+BER rate 23 ebn0 7.500 cfg h D 24 bits 300000000 err 3144 ber 1.0480e-05 relse 0.0326 maxstored 5.000
+BER rate 23 ebn0 7.500 cfg h D 28 bits 300000000 err 1489 ber 4.9633e-06 relse 0.0468 maxstored 5.000
+BER rate 23 ebn0 7.500 cfg h D 32 bits 300000000 err 630 ber 2.1000e-06 relse 0.0794 maxstored 5.000
+BER rate 23 ebn0 7.500 cfg h D 40 bits 300000000 err 297 ber 9.9000e-07 relse 0.1313 maxstored 5.000
+BER rate 23 ebn0 7.500 cfg h D 48 bits 300000000 err 235 ber 7.8333e-07 relse 0.1543 maxstored 5.000
+BER rate 23 ebn0 7.500 cfg h D 64 bits 300000000 err 228 ber 7.6000e-07 relse 0.1579 maxstored 5.000
+BER rate 23 ebn0 7.500 cfg h D 96 bits 300000000 err 228 ber 7.6000e-07 relse 0.1579 maxstored 5.000
+BER rate 23 ebn0 7.500 cfg h D 128 bits 300000000 err 228 ber 7.6000e-07 relse 0.1579 maxstored 5.000
+RAW rate 23 ebn0 8.000 chanbits 450000000 raw_ber 1.863404e-03
+BER rate 23 ebn0 8.000 cfg h D 16 bits 300000000 err 7917 ber 2.6390e-05 relse 0.0177 maxstored 5.000
+BER rate 23 ebn0 8.000 cfg h D 20 bits 300000000 err 1340 ber 4.4667e-06 relse 0.0503 maxstored 5.000
+BER rate 23 ebn0 8.000 cfg h D 24 bits 300000000 err 616 ber 2.0533e-06 relse 0.0693 maxstored 5.000
+BER rate 23 ebn0 8.000 cfg h D 28 bits 300000000 err 239 ber 7.9667e-07 relse 0.1050 maxstored 5.000
+BER rate 23 ebn0 8.000 cfg h D 32 bits 300000000 err 90 ber 3.0000e-07 relse 0.1929 maxstored 5.000
+BER rate 23 ebn0 8.000 cfg h D 40 bits 300000000 err 49 ber 1.6333e-07 relse 0.2506 maxstored 5.000
+BER rate 23 ebn0 8.000 cfg h D 48 bits 300000000 err 37 ber 1.2333e-07 relse 0.2947 maxstored 5.000
+BER rate 23 ebn0 8.000 cfg h D 64 bits 300000000 err 37 ber 1.2333e-07 relse 0.2947 maxstored 5.000
+BER rate 23 ebn0 8.000 cfg h D 96 bits 300000000 err 37 ber 1.2333e-07 relse 0.2947 maxstored 5.000
+BER rate 23 ebn0 8.000 cfg h D 128 bits 300000000 err 37 ber 1.2333e-07 relse 0.2947 maxstored 5.000
+RAW rate 23 ebn0 8.500 chanbits 450000000 raw_ber 1.061356e-03
+BER rate 23 ebn0 8.500 cfg h D 16 bits 300000000 err 2303 ber 7.6767e-06 relse 0.0302 maxstored 5.000
+BER rate 23 ebn0 8.500 cfg h D 20 bits 300000000 err 267 ber 8.9000e-07 relse 0.1082 maxstored 5.000
+BER rate 23 ebn0 8.500 cfg h D 24 bits 300000000 err 121 ber 4.0333e-07 relse 0.1307 maxstored 5.000
+BER rate 23 ebn0 8.500 cfg h D 28 bits 300000000 err 39 ber 1.3000e-07 relse 0.2128 maxstored 5.000
+BER rate 23 ebn0 8.500 cfg h D 32 bits 300000000 err 11 ber 3.6667e-08 relse 0.4359 maxstored 5.000
+BER rate 23 ebn0 8.500 cfg h D 40 bits 300000000 err 6 ber 2.0000e-08 relse 0.7071 maxstored 5.000
+BER rate 23 ebn0 8.500 cfg h D 48 bits 300000000 err 6 ber 2.0000e-08 relse 0.7071 maxstored 5.000
+BER rate 23 ebn0 8.500 cfg h D 64 bits 300000000 err 6 ber 2.0000e-08 relse 0.7071 maxstored 5.000
+BER rate 23 ebn0 8.500 cfg h D 96 bits 300000000 err 6 ber 2.0000e-08 relse 0.7071 maxstored 5.000
+BER rate 23 ebn0 8.500 cfg h D 128 bits 300000000 err 6 ber 2.0000e-08 relse 0.7071 maxstored 5.000
+RAW rate 23 ebn0 9.000 chanbits 450000000 raw_ber 5.690867e-04
+BER rate 23 ebn0 9.000 cfg h D 16 bits 300000000 err 611 ber 2.0367e-06 relse 0.0547 maxstored 5.000
+BER rate 23 ebn0 9.000 cfg h D 20 bits 300000000 err 39 ber 1.3000e-07 relse 0.2626 maxstored 5.000
+BER rate 23 ebn0 9.000 cfg h D 24 bits 300000000 err 12 ber 4.0000e-08 relse 0.3535 maxstored 5.000
+BER rate 23 ebn0 9.000 cfg h D 28 bits 300000000 err 3 ber 1.0000e-08 relse 0.5773 maxstored 5.000
+BER rate 23 ebn0 9.000 cfg h D 32 bits 300000000 err 0 ber 0.0000e+00 relse 0.0000 maxstored 5.000
+BER rate 23 ebn0 9.000 cfg h D 40 bits 300000000 err 0 ber 0.0000e+00 relse 0.0000 maxstored 5.000
+BER rate 23 ebn0 9.000 cfg h D 48 bits 300000000 err 0 ber 0.0000e+00 relse 0.0000 maxstored 5.000
+BER rate 23 ebn0 9.000 cfg h D 64 bits 300000000 err 0 ber 0.0000e+00 relse 0.0000 maxstored 5.000
+BER rate 23 ebn0 9.000 cfg h D 96 bits 300000000 err 0 ber 0.0000e+00 relse 0.0000 maxstored 5.000
+BER rate 23 ebn0 9.000 cfg h D 128 bits 300000000 err 0 ber 0.0000e+00 relse 0.0000 maxstored 5.000

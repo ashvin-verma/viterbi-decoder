@@ -18,7 +18,7 @@ module tb_top;
   initial begin
     if (!$value$plusargs("pre=%s", pre)) $finish;
     $readmemh({pre, ".pin"}, in); $readmemb({pre, ".exp"}, ex);
-    NE = N - 30 + 1;
+    NE = N - dut.DEPTH + 1;
     repeat (4) @(posedge clk); #1 rst_n = 1;
   end
   always @(posedge clk) begin
