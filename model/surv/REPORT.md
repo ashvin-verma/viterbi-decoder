@@ -37,7 +37,14 @@ Regression of f9edb76 (v2/regress.sh on an export of the commit, then test/surv;
 
 | suite | passed | result |
 |---|---|---|
-| test/ip/run.sh | 0 so far, 0 failed | unfinished |
+| test/ip/run.sh | 84 of 84 | ALL PASS |
+| test/ip/run_top.sh | 11 of 11 | ALL PASS |
+| test/ip/run_bist.sh | 3 of 3 | ALL PASS |
+| test/ip/run_cells.sh | 11 of 11 | ALL PASS |
+| test/ip/run_tx.sh | 4 of 4 | ALL PASS |
+| test/ip/run_tx.sh VITERBI_GF180 | 4 of 4 | ALL PASS |
+| test/ip/run_tx.sh VITERBI_LATCH | 4 of 4 | ALL PASS |
+| test/surv/run.sh cells | 2 so far, 0 failed | unfinished |
 
 Gate level: the routed 33-row netlist of f9edb76 with the PDK's cell models (functional, unit delay): 5 receive cases (rate codes 0, 3, 4;
 noise and random input; with and without gaps) and 2 transmit cases, all pass (test/gl_m7c.log). The same on the tree before the 4-bit
