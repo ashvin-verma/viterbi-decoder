@@ -11,10 +11,19 @@ import numpy as np
 from commpy.channelcoding import Trellis, conv_encode as commpy_conv_encode, viterbi_decode as commpy_viterbi_decode
 
 # ===========================================================================
-# Design parameters — defaults for K=5 (23/35 octal)
-# Override via environment: TB_K=7 to test K=7 configuration
+# Which chip (make TOP=...): v2 = tt_um_ashvin_viterbi2 (src/project_v2.v, the
+# default), v1 = tt_um_ashvin_viterbi (src/project.v). Same pins; the tests of
+# the pins run on both, those of the internals on the one they are written for.
 # ===========================================================================
-K = int(os.environ.get("TB_K", "7"))
+TOP = os.environ.get("TOP", "v2")
+assert TOP in ("v1", "v2"), f"TOP must be v1 or v2, not {TOP!r}"
+V2 = TOP == "v2"
+
+# ===========================================================================
+# Design parameters. First chip: TB_K=3, 5 or 7 rebuilds the decoder (see the
+# Makefile). The second chip is tested as it is built: K=7, ROWS=33, PACK=2.
+# ===========================================================================
+K = 7 if V2 else int(os.environ.get("TB_K", "7"))
 M = K - 1
 _K_DEFAULTS = {
     3: {"D": 12, "G0": 0o7,   "G1": 0o5},
@@ -23,7 +32,11 @@ _K_DEFAULTS = {
     7: {"D": 32, "G0": 0o117, "G1": 0o155},
 }
 _kd = _K_DEFAULTS.get(K, {})
-D = int(os.environ.get("TB_D", str(_kd.get("D", 5 * (K - 1)))))
+if V2:
+    V2_ROWS = 33                # survivor rows read by a traceback (project_v2.v ROWS)
+    D = V2_ROWS + M             # decision depth 39: ROWS + K - 1 (project_v2.v DEPTH)
+else:
+    D = int(os.environ.get("TB_D", str(_kd.get("D", 5 * (K - 1)))))
 G0_OCT = _kd.get("G0", int(os.environ.get("TB_G0", "0"), 8))
 G1_OCT = _kd.get("G1", int(os.environ.get("TB_G1", "0"), 8))
 
@@ -31,6 +44,30 @@ S = 1 << M  # number of states (64 for K=7, 16 for K=5)
 
 # Gate-level sim mode: detected via GATES env var (set by Makefile GATES=yes)
 GL_TEST = os.environ.get("GATES", "") == "yes"
+# The RTL with library cells or latch models for its storage (make CELLS=...,
+# second chip; make ICG=1, first chip).
+CELLS_BUILD = os.environ.get("CELLS", "") != "" or os.environ.get("ICG", "") == "1"
+
+# Clocks per symbol with valid held high, once decoded bits come out.
+# Second chip: one butterfly (two states) a clock, then DRAIN and COMMIT.
+# First chip: accept, one state a clock, COMMIT, WRITE and one idle cycle, or
+# the traceback burst (D - M rows) plus 4 where that is longer than the sweep.
+SYM_CLOCKS = (S // 2 + 2) if V2 else (max(S, D - M) + 4)
+# Clocks from the edge that takes a symbol to the edge that shows its decoded
+# bit (second chip: the next symbol's ready, then one clock per survivor row).
+BIT_CLOCKS = (SYM_CLOCKS + V2_ROWS) if V2 else None
+
+
+def vtest(gl=False, v1=True, v2=True, rtl_only=False, **kw):
+    """cocotb.test with the build switches.
+
+    gl:  also part of the gate-level run (GATES=yes), which is a subset: the
+         whole suite on a routed netlist takes far longer than the 20 minutes
+         a Tiny Tapeout gl_test job should.
+    v1, v2: the chips the test applies to.
+    rtl_only: needs the plain RTL build (no cells: see the upset tests)."""
+    skip = (GL_TEST and not gl) or (not (v2 if V2 else v1)) or (rtl_only and CELLS_BUILD)
+    return cocotb.test(skip=skip, **kw)
 
 # commpy trellis for independent golden reference
 _memory = np.array([M])
@@ -74,16 +111,34 @@ def _safe_int(val):
         return 0
 
 
+def _uo_bits(dut):
+    """uo_out as a string, uo_out[7] first: 0, 1, or x/z where it is not driven."""
+    return str(dut.uo_out.value).lower()
+
+
+def _uo_defined(dut, ignore=0):
+    """True if no bit of uo_out outside the mask `ignore` is X or Z."""
+    bits = _uo_bits(dut)
+    return all(b in "01" for i, b in enumerate(reversed(bits)) if not (ignore >> i) & 1)
+
+
+def _uo_int(dut):
+    """uo_out as an integer, each X or Z bit read as 0. (_safe_int reads the
+    whole byte as 0 if one bit is X: on the second chip, whose decoded bit is
+    X until the first one is out, ready and valid would never be seen.)"""
+    return int("".join(b if b in "01" else "0" for b in _uo_bits(dut)), 2)
+
+
 def _get_rx_sym_ready(dut):
-    return (_safe_int(dut.uo_out.value) >> 2) & 1
+    return (_uo_int(dut) >> 2) & 1
 
 
 def _get_dec_bit_valid(dut):
-    return _safe_int(dut.uo_out.value) & 1
+    return _uo_int(dut) & 1
 
 
 def _get_dec_bit(dut):
-    return (_safe_int(dut.uo_out.value) >> 1) & 1
+    return (_uo_int(dut) >> 1) & 1
 
 
 # ===========================================================================
@@ -120,12 +175,31 @@ def conv_encode(bits):
 # DUT interaction helpers
 # ===========================================================================
 # K=7 has 64 states per sweep vs 16 for K=5 — scale timeouts accordingly
-# GL sims need more cycles due to unit-delay gate propagation
-_READY_TIMEOUT = (S + D + 200) * (10 if GL_TEST else 1)
+# First chip: GL sims were given ten times the cycles. A gate-level netlist
+# takes the same number of clocks as the RTL, so the second chip's are not
+# stretched: at gate level every clock costs run time.
+_GL_SLACK = 10 if (GL_TEST and not V2) else 1
+_READY_TIMEOUT = (S + D + 200) * _GL_SLACK
+
+# uo_out[1], the decoded bit, is a flop without reset on the second chip: it is
+# X in simulation (any value on silicon) until the first decoded bit, which is
+# D symbols after reset. It means something only with uo_out[0], and there it
+# is checked: see _collect_decoded.
+_UO_NOT_RESET = 0x02 if V2 else 0x00
+
+# Second chip: the doubts on uio_in[3:0] that go with a hard decision. The
+# datasheet asks for 1 (0101): its metrics are 4 bits and saturate, and with
+# doubt 1 throughout that never changes a decoded bit (with 0 it can, after
+# five sure wrong bits in one error event; test_v2 covers that against a
+# saturating model). The tests here are such hosts.
+HARD_DOUBT = 0b0101 if V2 else 0
 
 
-async def _send_symbol(dut, sym):
-    """Wait for ready, then drive one symbol for one cycle."""
+async def _send_symbol(dut, sym, doubt=HARD_DOUBT):
+    """Wait for ready, then drive one symbol for one cycle.
+
+    doubt (second chip): the 2-bit doubt of each code bit, {doubt_c0, doubt_c1},
+    for uio_in[3:0]."""
     for _ in range(_READY_TIMEOUT):
         await RisingEdge(dut.clk)
         if _get_rx_sym_ready(dut):
@@ -133,20 +207,27 @@ async def _send_symbol(dut, sym):
     else:
         raise AssertionError("rx_sym_ready never asserted")
 
+    if V2:
+        dut.uio_in.value = doubt & 0xF
     _set_rx_sym(dut, sym)
     _set_rx_sym_valid(dut, 1)
     await RisingEdge(dut.clk)
     _set_rx_sym_valid(dut, 0)
 
 
-async def _reset(dut):
-    """Reset the DUT and wait for ready."""
+async def _reset(dut, opts=0, ui=0):
+    """Reset the DUT and wait for ready.
+
+    opts (second chip): the receive options, uio_in[7:4] = {second code bit
+    inverted, rate code}. They are held from before reset until ready has been
+    seen, as the chip asks, and uio_in[3:0] are hard doubts after that (see
+    HARD_DOUBT). ui: ui_in meanwhile."""
     global _ui_in_shadow
-    _ui_in_shadow = 0
+    _ui_in_shadow = ui
 
     dut.rst_n.value = 0
-    dut.ui_in.value = 0
-    dut.uio_in.value = 0
+    dut.ui_in.value = ui
+    dut.uio_in.value = (opts & 0xF) << 4
     dut.ena.value = 1
     reset_cycles = 20 if GL_TEST else 5
     await ClockCycles(dut.clk, reset_cycles)
@@ -159,9 +240,18 @@ async def _reset(dut):
             break
     else:
         raise AssertionError("rx_sym_ready never asserted after reset")
-    # _safe_int maps X/Z to 0, which would hide X leaking out of the
+    dut.uio_in.value = HARD_DOUBT
+    # The helpers map X/Z to 0, which would hide X leaking out of the
     # (no longer reset) metric/survivor arrays in gate-level sim.
-    assert dut.uo_out.value.is_resolvable, f"uo_out has X/Z after reset: {dut.uo_out.value}"
+    assert _uo_defined(dut, ignore=_UO_NOT_RESET), f"uo_out has X/Z after reset: {dut.uo_out.value}"
+
+
+def _dec_bit_checked(dut):
+    """The decoded bit, in a cycle with dec_bit_valid: it must be 0 or 1 (an X
+    out of the latch memories would otherwise be read as 0)."""
+    bits = _uo_bits(dut)
+    assert bits[-2] in "01", f"decoded bit is {bits[-2]!r} while valid (uo_out = {bits})"
+    return int(bits[-2])
 
 
 async def _collect_decoded(dut, decoded_list, stop_event):
@@ -169,7 +259,7 @@ async def _collect_decoded(dut, decoded_list, stop_event):
     while not stop_event.is_set():
         await RisingEdge(dut.clk)
         if _get_dec_bit_valid(dut):
-            decoded_list.append(_get_dec_bit(dut))
+            decoded_list.append(_dec_bit_checked(dut))
 
 
 async def _run_frame(dut, info_bits, inject_errors=None):
@@ -200,7 +290,7 @@ async def _run_frame(dut, info_bits, inject_errors=None):
         await _send_symbol(dut, sym)
 
     # Wait extra cycles for final traceback to complete (scale with D)
-    flush_wait = (D + 50) * (10 if GL_TEST else 1)
+    flush_wait = (D + 50) * _GL_SLACK
     await ClockCycles(dut.clk, flush_wait)
 
     stop.set()
@@ -213,7 +303,7 @@ async def _run_frame(dut, info_bits, inject_errors=None):
 # Tests
 # ===========================================================================
 
-@cocotb.test()
+@vtest(gl=True)
 async def test_viterbi_core_smoke(dut):
     """FSM doesn't hang: send a few symbols, verify ready cycles properly."""
     dut._log.info(f"Start Viterbi core smoke test (K={K}, S={S}, D={D})")
@@ -237,7 +327,7 @@ async def test_viterbi_core_smoke(dut):
     dut._log.info("Smoke test completed")
 
 
-@cocotb.test()
+@vtest()
 async def test_encoder_vs_commpy(dut):
     """Cross-validate our Python encoder against commpy (no DUT interaction)."""
     random.seed(42)
@@ -259,7 +349,7 @@ async def test_encoder_vs_commpy(dut):
     dut._log.info(f"Encoder cross-validation PASSED (K={K}): {len(our_symbols)} symbols match")
 
 
-@cocotb.test()
+@vtest()
 async def test_all_zeros(dut):
     """Trivial sanity: all-zero input should decode to all zeros."""
     clock = Clock(dut.clk, 10, unit="ns")
@@ -277,7 +367,7 @@ async def test_all_zeros(dut):
     dut._log.info("All-zeros PASSED")
 
 
-@cocotb.test()
+@vtest()
 async def test_all_ones(dut):
     """Trivial sanity: all-one input should decode to all ones."""
     clock = Clock(dut.clk, 10, unit="ns")
@@ -295,7 +385,7 @@ async def test_all_ones(dut):
     dut._log.info("All-ones PASSED")
 
 
-@cocotb.test()
+@vtest(gl=True)
 async def test_noiseless_roundtrip(dut):
     """Core correctness: 32 random bits, encode -> DUT -> compare, 0 errors."""
     clock = Clock(dut.clk, 10, unit="ns")
@@ -319,7 +409,7 @@ async def test_noiseless_roundtrip(dut):
     dut._log.info("Noiseless roundtrip PASSED")
 
 
-@cocotb.test()
+@vtest()
 async def test_commpy_golden_comparison(dut):
     """Definitive golden test: DUT output matches commpy's Viterbi decoder."""
     clock = Clock(dut.clk, 10, unit="ns")
@@ -361,7 +451,7 @@ async def test_commpy_golden_comparison(dut):
     dut._log.info("Commpy golden comparison PASSED")
 
 
-@cocotb.test()
+@vtest()
 async def test_single_error_correction(dut):
     """Flip 1 coded bit: decoder should correct it.
 
@@ -386,7 +476,7 @@ async def test_single_error_correction(dut):
     dut._log.info("Single error correction PASSED")
 
 
-@cocotb.test()
+@vtest()
 async def test_double_error_correction(dut):
     """Flip 2 well-separated coded bits: should still correct."""
     clock = Clock(dut.clk, 10, unit="ns")
@@ -407,7 +497,7 @@ async def test_double_error_correction(dut):
     dut._log.info("Double error correction PASSED")
 
 
-@cocotb.test()
+@vtest()
 async def test_triple_error_correction(dut):
     """Flip 3 well-separated coded bits: both K=5 and K=7 should correct."""
     clock = Clock(dut.clk, 10, unit="ns")
@@ -428,7 +518,7 @@ async def test_triple_error_correction(dut):
     dut._log.info(f"Triple error correction PASSED (K={K})")
 
 
-@cocotb.test()
+@vtest(gl=True)
 async def test_quad_error_correction(dut):
     """Flip 4 well-separated coded bits: K=7 d_free=10 should correct all 4.
 
@@ -455,7 +545,7 @@ async def test_quad_error_correction(dut):
         dut._log.info(f"K={K}: {errors} errors (may not correct 4, that's expected)")
 
 
-@cocotb.test()
+@vtest()
 async def test_error_beyond_capacity(dut):
     """Flip many coded bits in a burst: decoder MUST produce errors (expected failure).
 
@@ -485,7 +575,7 @@ async def test_error_beyond_capacity(dut):
     for sym in symbols:
         await _send_symbol(dut, sym)
 
-    flush_wait = (D + 50) * (10 if GL_TEST else 1)
+    flush_wait = (D + 50) * _GL_SLACK
     await ClockCycles(dut.clk, flush_wait)
     stop.set()
     await ClockCycles(dut.clk, 2)
@@ -497,7 +587,7 @@ async def test_error_beyond_capacity(dut):
     dut._log.info(f"Correctly produced {errors} errors (decoder limit confirmed)")
 
 
-@cocotb.test()
+@vtest()
 async def test_multiple_frames(dut):
     """Send 3 back-to-back frames with reset between them, all decode clean."""
     clock = Clock(dut.clk, 10, unit="ns")
@@ -521,7 +611,7 @@ async def test_multiple_frames(dut):
     dut._log.info("Multiple frames PASSED (3/3 clean)")
 
 
-@cocotb.test()
+@vtest()
 async def test_long_frame(dut):
     """128-bit frame: stress survivor memory wrapping (circular buffer D={D})."""
     clock = Clock(dut.clk, 10, unit="ns")
@@ -541,7 +631,7 @@ async def test_long_frame(dut):
     dut._log.info(f"Long frame PASSED ({N} bits, 0 errors)")
 
 
-@cocotb.test()
+@vtest()
 async def test_wrong_polynomial_mismatch(dut):
     """Feed symbols encoded with wrong polynomials: decoder MUST produce errors."""
     clock = Clock(dut.clk, 10, unit="ns")
@@ -574,7 +664,7 @@ async def test_wrong_polynomial_mismatch(dut):
     for sym in wrong_syms:
         await _send_symbol(dut, sym)
 
-    flush_wait = (D + 50) * (10 if GL_TEST else 1)
+    flush_wait = (D + 50) * _GL_SLACK
     await ClockCycles(dut.clk, flush_wait)
     stop.set()
     await ClockCycles(dut.clk, 2)
@@ -586,12 +676,15 @@ async def test_wrong_polynomial_mismatch(dut):
     dut._log.info(f"Correctly detected polynomial mismatch ({errors} errors)")
 
 
-@cocotb.test()
+@vtest()
 async def test_throughput(dut):
     """Verify per-symbol cycle count stays within budget.
 
+    First chip:
     K=7: S=64 sweep + D=42 traceback + overhead ~ 120 cycles max
     K=5: S=16 sweep + D=24 traceback + overhead ~ 60 cycles max
+    Second chip: 34 clocks a symbol. This loop sees ready on the last of them
+    and raises valid for the clock after, so 35 here and nothing more.
     """
     clock = Clock(dut.clk, 10, unit="ns")
     cocotb.start_soon(clock.start())
@@ -625,7 +718,7 @@ async def test_throughput(dut):
 
     cycles_per_sym = cycle_count / total_syms
     # Budget: S sweep + D traceback + overhead
-    max_cycles = S + D + 20
+    max_cycles = (SYM_CLOCKS + 1 + 0.01) if V2 else (S + D + 20)
     dut._log.info(f"Throughput: {cycle_count} cycles for {total_syms} symbols "
                   f"= {cycles_per_sym:.1f} cycles/sym (budget: {max_cycles})")
     assert cycles_per_sym < max_cycles, \
@@ -639,17 +732,17 @@ async def test_throughput(dut):
 
 def _m1_get_byte_in_ready(dut):
     """uo_out[0] = byte_in_ready in Mode 1."""
-    return (_safe_int(dut.uo_out.value) >> 0) & 1
+    return (_uo_int(dut) >> 0) & 1
 
 
 def _m1_get_byte_out_valid(dut):
     """uo_out[1] = byte_out_valid in Mode 1."""
-    return (_safe_int(dut.uo_out.value) >> 1) & 1
+    return (_uo_int(dut) >> 1) & 1
 
 
 def _m1_get_done(dut):
     """uo_out[4] = done in Mode 1."""
-    return (_safe_int(dut.uo_out.value) >> 4) & 1
+    return (_uo_int(dut) >> 4) & 1
 
 
 def _m1_set_mode1(dut):
@@ -847,8 +940,9 @@ async def _m1_run_frame(dut, info_bits):
 
     await ClockCycles(dut.clk, 10)
 
-    # Clear force_state0
+    # Clear force_state0, and leave uio as the receive options want it (0)
     _set_force_state0(dut, 0)
+    dut.uio_in.value = 0
 
     dut._log.info(f"Mode 1 frame: collected {len(output_bytes)}/{num_output_bytes} output bytes")
 
@@ -861,7 +955,7 @@ async def _m1_run_frame(dut, info_bits):
 # Mode 1 Tests
 # ===========================================================================
 
-@cocotb.test()
+@vtest(gl=True)
 async def test_mode1_noiseless_roundtrip(dut):
     """Mode 1 byte batch: 32 random bits, encode -> byte pack -> DUT -> unpack -> compare."""
     clock = Clock(dut.clk, 10, unit="ns")
@@ -886,7 +980,7 @@ async def test_mode1_noiseless_roundtrip(dut):
     dut._log.info("Mode 1 noiseless roundtrip PASSED")
 
 
-@cocotb.test()
+@vtest(gl=True)
 async def test_mode1_back_to_back(dut):
     """Mode 1 byte batch: 3 frames with reset between each, all decode clean."""
     clock = Clock(dut.clk, 10, unit="ns")
@@ -954,7 +1048,7 @@ _CODE_PARAMS_R3 = {
 }
 
 
-@cocotb.test()
+@vtest()
 async def test_encoder_golden_multi_k(dut):
     """Python encoder cross-validation against commpy for K=3,5,7 (no DUT)."""
     for k_val in [3, 5, 7]:
@@ -983,7 +1077,7 @@ async def test_encoder_golden_multi_k(dut):
     dut._log.info("Multi-K encoder golden (K=3,5,7 x 10 seeds) PASSED")
 
 
-@cocotb.test()
+@vtest()
 async def test_commpy_golden_sweep(dut):
     """DUT vs commpy across 25 random patterns (current K value)."""
     clock = Clock(dut.clk, 10, unit="ns")
@@ -1028,7 +1122,7 @@ async def test_commpy_golden_sweep(dut):
     dut._log.info(f"Commpy golden sweep PASSED (25/25 DUT-correct, {cross_warnings} commpy cross-diffs, K={K})")
 
 
-@cocotb.test()
+@vtest()
 async def test_error_correction_at_dfree_boundary(dut):
     """Test error correction exactly at d_free boundary.
 
@@ -1071,7 +1165,7 @@ async def test_error_correction_at_dfree_boundary(dut):
     dut._log.info(f"d_free boundary test PASSED: {t_corr} errors corrected in {num_trials} trials (K={K})")
 
 
-@cocotb.test()
+@vtest()
 async def test_statistical_ber(dut):
     """Statistical BER test: inject random errors at known channel BER, measure decoded BER.
 
@@ -1118,7 +1212,7 @@ async def test_statistical_ber(dut):
     dut._log.info(f"Statistical BER test PASSED (K={K})")
 
 
-@cocotb.test()
+@vtest()
 async def test_worst_case_patterns(dut):
     """Test pathological bit patterns that stress the decoder.
 
@@ -1152,7 +1246,7 @@ async def test_worst_case_patterns(dut):
     dut._log.info(f"Worst-case patterns PASSED ({len(patterns)} patterns, K={K})")
 
 
-@cocotb.test()
+@vtest()
 async def test_minimum_frame_length(dut):
     """Test minimum possible frame lengths (1, 2, 4, 8 bits)."""
     clock = Clock(dut.clk, 10, unit="ns")
@@ -1176,7 +1270,7 @@ async def test_minimum_frame_length(dut):
     dut._log.info("Minimum frame length tests PASSED")
 
 
-@cocotb.test()
+@vtest()
 async def test_long_stream_metric_overflow(dut):
     """Stream far more channel errors than an 8-bit path metric can hold.
 
@@ -1207,7 +1301,7 @@ async def test_long_stream_metric_overflow(dut):
     assert tail < 0.05 * seg, f"Tail decoded {tail}/{seg} wrong: path metrics overflowed?"
 
 
-@cocotb.test()
+@vtest(gl=True)
 async def test_continuous_streaming_no_reset(dut):
     """Send 10 frames back-to-back WITHOUT reset between them.
 
@@ -1245,10 +1339,21 @@ async def test_continuous_streaming_no_reset(dut):
     dut._log.info(f"Continuous streaming: {len(decoded)} decoded bits from 10 frames")
     # Check that we got a reasonable number of decoded bits
     assert len(decoded) > 50, f"Too few decoded bits: {len(decoded)}"
-    dut._log.info("Continuous streaming PASSED (no hang, reasonable output)")
+    # The frames with their tails and flushes are one long code sequence from
+    # state 0: each decodes to its bits and zeros up to the next one.
+    per_frame = 16 + M + (D - 1)
+    want = []
+    for frame in range(10):
+        want += all_info_bits[16 * frame:16 * (frame + 1)] + [0] * (per_frame - 16)
+    want = want[:10 * per_frame - (D - 1)]
+    assert decoded == want, \
+        f"{sum(a != b for a, b in zip(decoded, want))} wrong bits, {len(decoded)} of {len(want)} decoded"
+    dut._log.info("Continuous streaming PASSED (no hang, every bit right)")
 
 
-@cocotb.test()
+# Second chip: dropped. It is rate 1/2 only, and these two check a Python
+# rate-1/3 encoder that no test of it would use.
+@vtest(v2=False)
 async def test_encoder_rate13_golden(dut):
     """Python-only: validate rate 1/3 encoder against known properties (no DUT).
 
@@ -1293,7 +1398,7 @@ async def test_encoder_rate13_golden(dut):
     dut._log.info("Rate 1/3 encoder golden validation PASSED (K=3,5,7)")
 
 
-@cocotb.test()
+@vtest(v2=False)
 async def test_encoder_rate13_vs_rate12_properties(dut):
     """Python-only: verify rate 1/3 produces more coded bits than rate 1/2 (no DUT).
 
@@ -1330,7 +1435,7 @@ async def test_encoder_rate13_vs_rate12_properties(dut):
     dut._log.info("Rate 1/3 vs 1/2 property comparison PASSED")
 
 
-@cocotb.test()
+@vtest()
 async def test_256_bit_stress(dut):
     """256-bit frame: stress test for large frames with heavy survivor memory wrapping."""
     clock = Clock(dut.clk, 10, unit="ns")
@@ -1350,7 +1455,7 @@ async def test_256_bit_stress(dut):
     dut._log.info(f"256-bit stress test PASSED (K={K}, D={D})")
 
 
-@cocotb.test()
+@vtest()
 async def test_burst_error_resilience(dut):
     """Test recovery from burst errors of varying lengths.
 
@@ -1402,13 +1507,13 @@ async def _run_symbols(dut, symbols):
     cocotb.start_soon(_collect_decoded(dut, decoded, stop))
     for sym in list(symbols) + [0] * (D - 1):
         await _send_symbol(dut, sym)
-    await ClockCycles(dut.clk, (D + 50) * (10 if GL_TEST else 1))
+    await ClockCycles(dut.clk, (D + 50) * _GL_SLACK)
     stop.set()
     await ClockCycles(dut.clk, 2)
     return decoded
 
 
-@cocotb.test()
+@vtest()
 async def test_commpy_heavy_noise(dut):
     """Encode with commpy, flip each channel bit with p=7%, decode the same
     received stream with commpy's Viterbi and with the DUT.
@@ -1471,7 +1576,8 @@ async def test_commpy_heavy_noise(dut):
 # same in both. The decoder is left mid-frame and mid-sweep when the
 # transmitter takes over, and the transmitter sends a whole Reed-Solomon frame
 # (on the K=7 chip its parity register is one of the decoder's path-metric
-# banks), every symbol of which is checked by test_ccsds.
+# banks; on the second chip its parity bytes are in the decoder's metric
+# memory), every symbol of which is checked by test_ccsds.
 import test_ccsds as _tx
 
 
@@ -1509,6 +1615,9 @@ async def _txrx_mode0(dut, use_rst):
     info = [rng.randint(0, 1) for _ in range(32)]
     syms = conv_encode(info) + [0] * (D - 1)
     _ui_in_shadow = 0
+    # uio carried the transmitter's bytes; the second chip reads its receive
+    # options from it while the receive path is held (0: rate 1/2, as sent).
+    dut.uio_in.value = 0
     if use_rst:
         dut.ui_in.value = 0
         await _rst_pulse(dut)
@@ -1527,13 +1636,13 @@ async def _txrx_mode0(dut, use_rst):
     _set_rx_sym_valid(dut, 0)
     for sym in syms[1:]:
         await _send_symbol(dut, sym)
-    await ClockCycles(dut.clk, (D + 50) * (10 if GL_TEST else 1))
+    await ClockCycles(dut.clk, (D + 50) * _GL_SLACK)
     stop.set()
     await ClockCycles(dut.clk, 2)
     return info, decoded, ready
 
 
-@cocotb.test()
+@vtest(gl=True)
 async def test_tx_excursion_mode0(dut):
     """Mode 0: decode, a Reed-Solomon frame through the transmitter, decode
     again with no rst_n. Same bits as with a rst_n pulse after the transmitter;
@@ -1587,7 +1696,7 @@ async def _txrx_mode1(dut, use_rst, tx_clocks=None):
     seen = []
     for _ in range(3):
         await RisingEdge(dut.clk)
-        uo = _safe_int(dut.uo_out.value)
+        uo = _uo_int(dut)
         seen.append((uo & 1, (uo >> 2) & 1, (uo >> 3) & 1))   # byte_in_ready, rx_sym_ready, busy
     info = [rng.randint(0, 1) for _ in range(32)]
     decoded = await _m1_run_frame(dut, info)
@@ -1598,7 +1707,7 @@ async def _txrx_mode1(dut, use_rst, tx_clocks=None):
 _M1_AFTER_TX = [(0, 0, 1), (0, 0, 1), (1, 1, 0)]
 
 
-@cocotb.test()
+@vtest(gl=True)
 async def test_tx_excursion_mode1_partial_byte(dut):
     """Mode 1 with decoded bits left in the packer and symbols left in the
     unpacker: a Reed-Solomon frame through the transmitter, then a frame with
@@ -1611,7 +1720,7 @@ async def test_tx_excursion_mode1_partial_byte(dut):
     dut._log.info(f"Mode 1 across transmit mode PASSED ({left} bits were left in the packer)")
 
 
-@cocotb.test()
+@vtest()
 async def test_tx_pulse_mode1_leftovers(dut):
     """The same with ui_in[6] high for a single clock: too short to drain the
     unpacker, so its leftover symbols would reach the restarted core."""
@@ -1630,15 +1739,18 @@ async def test_tx_pulse_mode1_leftovers(dut):
 # while that one's traceback is still running. The other tests wait for
 # rx_sym_ready and then raise valid for a cycle, so they never present a
 # symbol on the first edge the core is ready; here valid is simply held.
+#
+# Second chip: rewritten for its timing. A symbol takes 34 clocks from the
+# first one on (no longer period while the survivor rows fill), and its bit is
+# on the pins 34 + 33 clocks after the edge that took it: the traceback is
+# loaded in COMMIT and reads the 33 rows during the next sweep.
 
 def _sym_period():
-    """Clocks per symbol with valid held, after warm-up: accept, the sweep,
-    COMMIT, WRITE and one idle cycle, or the traceback burst (D - M rows)
-    plus 4 where that is longer than the sweep."""
-    return max(S, D - M) + 4
+    """Clocks per symbol with valid held, after warm-up (see SYM_CLOCKS)."""
+    return SYM_CLOCKS
 
 
-@cocotb.test()
+@vtest(gl=True)
 async def test_full_speed_overlap(dut):
     """Mode 0 with symbol valid held high: every symbol is taken on the first
     edge the core is ready. Decoded bits are right, one comes out per symbol
@@ -1664,7 +1776,7 @@ async def test_full_speed_overlap(dut):
         assert edge < limit, f"stuck after {i} of {len(symbols)} symbols"
         if _get_dec_bit_valid(dut):
             bits.append(edge)
-            decoded.append(_get_dec_bit(dut))
+            decoded.append(_dec_bit_checked(dut))
         if i < len(symbols) and _get_rx_sym_ready(dut):
             # valid was high before this edge: the symbol is taken on it
             accepts.append(edge)
@@ -1680,26 +1792,49 @@ async def test_full_speed_overlap(dut):
     assert errors == 0, f"{errors}/{N} bit errors at full speed"
     assert all(b == 0 for b in decoded[N:]), "tail bits not zero"
 
+    if V2 and not GL_TEST:
+        # the depth these numbers are for is the design's (project_v2.v)
+        depth = int(dut.dut.DEPTH.value)
+        assert depth == D, f"project_v2.v DEPTH = {depth}, the tests assume {D}"
     period = _sym_period()
     gaps = [b - a for a, b in zip(accepts, accepts[1:])]
-    warm, steady = gaps[:D - 1], gaps[D:]
-    assert all(g == S + 4 for g in warm), f"symbol period during warm-up: {sorted(set(warm))}"
-    assert all(g == period for g in steady), \
-        f"symbol period after warm-up: {sorted(set(steady))}, expected {period}"
     bit_gaps = [b - a for a, b in zip(bits, bits[1:])]
-    assert all(g == period for g in bit_gaps[1:]), \
-        f"decoded-bit period: {sorted(set(bit_gaps[1:]))}, expected {period}"
     first = bits[0] - accepts[0]
-    assert first == D * (S + 4) + (D - M), f"first decoded bit {first} clocks after the first symbol"
+    if V2:
+        assert all(g == period for g in gaps), \
+            f"symbol period: {sorted(set(gaps))}, expected {period} from the first symbol on"
+        assert all(g == period for g in bit_gaps), \
+            f"decoded-bit period: {sorted(set(bit_gaps))}, expected {period}"
+        # Bit k is the one symbol k + D - 1 pushes out. The pin changes
+        # BIT_CLOCKS after the edge that took that symbol; this loop, like any
+        # host on the same clock, reads it one edge later.
+        late = sorted({b - a for a, b in zip(accepts[D - 1:], bits)})
+        assert late == [BIT_CLOCKS + 1], \
+            f"decoded bit {late} clocks after its symbol was taken, expected {BIT_CLOCKS + 1}"
+        assert first == (D - 1) * period + BIT_CLOCKS + 1, \
+            f"first decoded bit {first} clocks after the first symbol"
+    else:
+        warm, steady = gaps[:D - 1], gaps[D:]
+        assert all(g == S + 4 for g in warm), f"symbol period during warm-up: {sorted(set(warm))}"
+        assert all(g == period for g in steady), \
+            f"symbol period after warm-up: {sorted(set(steady))}, expected {period}"
+        assert all(g == period for g in bit_gaps[1:]), \
+            f"decoded-bit period: {sorted(set(bit_gaps[1:]))}, expected {period}"
+        assert first == D * (S + 4) + (D - M), f"first decoded bit {first} clocks after the first symbol"
     dut._log.info(f"Full speed PASSED: {period} clocks per symbol and per decoded bit, "
                   f"first bit {first} clocks after the first symbol, {N} bits correct")
 
 
-@cocotb.test()
+@vtest()
 async def test_core_overlap_checks(dut):
     """RTL only: tb.v watches, in every test above, what the overlap relies on
     (no row written or row pointer moved while a traceback burst runs, one
-    decoded bit per burst). No violation may have been counted."""
+    decoded bit per burst). No violation may have been counted.
+
+    Second chip: tb.v has other checks for it, of what its latch memories
+    rely on (no word read in the cycle it is written, word selects settled
+    before their write pulse, metrics within their width, one bit per burst).
+    test_v2 asks again after the last test of the run."""
     clock = Clock(dut.clk, 10, unit="ns")
     cocotb.start_soon(clock.start())
     await ClockCycles(dut.clk, 2)
@@ -1726,7 +1861,15 @@ async def test_core_overlap_checks(dut):
 # enables. The mux2 model there is a combinational loop without delay and can
 # answer such a pulse by oscillating in zero time, which hangs the simulator.
 # (A chip just writes that row wrongly; it is replaced within D symbols.)
-ICG_BUILD = os.environ.get("ICG", "") == "1"
+# The same goes for the second chip's builds with cells or latches (CELLS=...).
+#
+# Second chip: rewritten for the registers of viterbi_core_ip. Its control is
+# one flop per phase (SWEEP, DRAIN, COMMIT) that the phase before sets, a
+# butterfly count, the rotation counter p, the survivor unit's row counters
+# for writing and for the traceback, its counters for the packed rows, and the
+# warm-up flags. Its comments promise that a phase upset runs out and
+# that a digit off its range is left at the next step; this test holds it to
+# that, and to the metrics finding the right path again after any of it.
 
 async def _upset_stream(dut, symbols, decoded, st):
     """Valid held high: every symbol is taken on the first edge the core is
@@ -1734,11 +1877,19 @@ async def _upset_stream(dut, symbols, decoded, st):
     i = 0
     stall = 0
     quiet = 0
-    # No bits for as long as the warm-up count takes to come round (it is one
-    # bit wider than a row index) is the longest silence an upset may cause.
-    quiet_max = ((2 << (D - 1).bit_length()) + 8) * (S + D + 20)
+    if V2:
+        # The longest silence an upset may cause is the warm-up over again (D
+        # symbols); the longest wait for ready, a sweep begun again.
+        quiet_max = (D + 8) * (SYM_CLOCKS + 2)
+        stall_max = 3 * SYM_CLOCKS
+    else:
+        # No bits for as long as the warm-up count takes to come round (it is one
+        # bit wider than a row index) is the longest silence an upset may cause.
+        quiet_max = ((2 << (D - 1).bit_length()) + 8) * (S + D + 20)
+        stall_max = 6 * (S + D + 20)
     _set_rx_sym(dut, symbols[0])
     _set_rx_sym_valid(dut, 1)
+    valid = 1                         # as driven in the cycle that just ended
     while i < len(symbols):
         await RisingEdge(dut.clk)
         if _get_dec_bit_valid(dut):
@@ -1748,16 +1899,20 @@ async def _upset_stream(dut, symbols, decoded, st):
             quiet += 1
             assert quiet < quiet_max, \
                 f"decoder stopped giving bits after {len(decoded)} (last upset: {st['what']})"
-        if _get_rx_sym_ready(dut):
+        if valid and _get_rx_sym_ready(dut):
             i += 1
             stall = 0
             st["sent"] = i
             if i < len(symbols):
                 _set_rx_sym(dut, symbols[i])
-        else:
+        elif valid:
             stall += 1
-            assert stall < 6 * (S + D + 20), \
+            assert stall < stall_max, \
                 f"decoder stopped taking symbols after {i} (last upset: {st['what']})"
+        # st["pause"]: valid low, the core idles (see _upset_run)
+        if valid != (not st.get("pause")):
+            valid = int(not st.get("pause"))
+            _set_rx_sym_valid(dut, valid)
     _set_rx_sym_valid(dut, 0)
     for _ in range(2 * (S + D + 20)):
         await RisingEdge(dut.clk)
@@ -1765,35 +1920,21 @@ async def _upset_stream(dut, symbols, decoded, st):
             decoded.append(_get_dec_bit(dut))
 
 
-@cocotb.test()
-async def test_upset_recovery(dut):
-    """RTL only: after any upset of a control register the decoder goes on by
-    itself, without reset: it keeps taking symbols and decodes correctly again
-    (possibly shifted) within a few traceback depths."""
-    clock = Clock(dut.clk, 10, unit="ns")
-    cocotb.start_soon(clock.start())
-    if GL_TEST or ICG_BUILD:
-        await ClockCycles(dut.clk, 2)
-        dut._log.info("Plain RTL build only (see the note above this test): nothing checked")
-        return
-    dut.core_check_off.value = 1
-    await _reset(dut)
+def _val(h):
+    return int(h.value)
+
+
+def _upsets_v1(dut):
+    """(what, condition, register, value or None to invert it) for the first chip."""
     core = dut.dut.viterbi_core_inst
     tb = core.u_tb
+    val = _val
     rows = D - M
     no_row = (1 << max(1, (rows - 1).bit_length())) - 1     # all ones: not a row unless rows is 2^n
-
-    def val(h):
-        return int(h.value)
-
-    # Signals read after a clock edge still show the cycle that just ended; a
-    # value written here replaces what that edge clocked in. So each condition
-    # describes the cycle before the upset.
     in_sweep = lambda i: val(core.st_sweep) and val(core.sweep_idx) == i
     in_burst = lambda: val(tb.busy) and not val(tb.oldest_row)
     no_burst = lambda: not val(tb.busy) and not val(core.tb_start)
-    # (what, condition, register, value or None to invert it)
-    upsets = [
+    return [
         ("sweep state lost mid-sweep",          lambda: in_sweep(S // 2),     core.st_sweep,      0),
         ("commit state during a sweep",         lambda: in_sweep(S // 4),     core.st_commit,     1),
         ("write state during a sweep",          lambda: in_sweep(1),          core.st_write,      1),
@@ -1816,8 +1957,111 @@ async def test_upset_recovery(dut):
         ("warm-up count flipped",               lambda: in_sweep(1),          core.warm_cnt,      None),
     ]
 
-    gap = 8 * D                       # symbols between upsets
-    win = 2 * D                       # decoded bits checked just before the next upset
+
+def _upsets_v2(dut):
+    """The same for the second chip. A register may also be a tuple of them,
+    all given the value."""
+    core = dut.dut.u_core
+    val = _val
+    half = S // 2                      # butterflies in a sweep
+    in_sweep = lambda i: val(core.sweep) and val(core.cnt) == i
+    surv = core.u_surv
+    pack = surv.g_pack
+    # With valid held high a traceback burst runs in every cycle but COMMIT
+    # (33 rows read in a 34-clock symbol), so these two wait for the core to
+    # idle: valid is held low from the symbol count of the upset until it is in.
+    IDLE = True
+    in_burst = lambda: val(surv.tb_busy) and not val(surv.tb_end) and not val(core.commit)
+    no_burst = lambda: not val(surv.tb_busy) and not val(core.commit) and not val(core.drain)
+    return [
+        # the phases
+        ("sweep phase lost mid-sweep",          lambda: in_sweep(half // 2),  core.sweep,         0),
+        ("drain phase during a sweep",          lambda: in_sweep(half // 4),  core.drain,         1),
+        ("commit phase during a sweep",         lambda: in_sweep(half // 2),  core.commit,        1),
+        ("drain phase lost",                    lambda: in_sweep(half - 1),   core.drain,         0),
+        ("commit phase lost",                   lambda: val(core.drain),      core.commit,        0),
+        ("all three phases at once",            lambda: in_sweep(3),          (core.sweep, core.drain, core.commit), 1),
+        ("ready shown during a sweep",          lambda: in_sweep(half // 2),  core.rdy_q,         1),
+        ("ready lost in COMMIT",                lambda: val(core.drain),      core.rdy_q,         0),
+        # the counters
+        ("butterfly count flipped",             lambda: in_sweep(1),          core.cnt,           2 ^ (half // 2)),
+        ("butterfly count set outside a sweep", lambda: val(core.commit),     core.cnt,           half - 3),
+        ("rotation counter p off its range",    lambda: in_sweep(4),          core.p,             7),
+        ("rotation counter p moved",            lambda: in_sweep(4) and val(core.p) < 3,
+                                                                              core.p,             4),
+        ("survivor row counter flipped",        lambda: in_sweep(4),          surv.g_bin.r,       None),
+        ("survivor row counter off its range",  lambda: in_sweep(4),          surv.g_bin.r,       45),
+        # the packed row: butterflies of a group, groups of a row
+        ("group-of-three counter off its range", lambda: in_sweep(7),         pack.c3,            3),
+        ("packed group counter flipped",        lambda: in_sweep(10),         pack.gcnt,          None),
+        # the traceback
+        ("traceback dropped mid-burst",         in_burst,                     surv.tb_busy,       0),
+        ("traceback out of nowhere",            no_burst,                     surv.tb_busy,       1, IDLE),
+        ("traceback rotation off its range",    in_burst,                     surv.tb_p,          7),
+        ("traceback row flipped",               in_burst,                     surv.g_bin.tb_r,    None),
+        ("traceback address flipped",           in_burst,                     surv.tb_a,          None),
+        ("decoded-bit valid out of nowhere",    no_burst,                     surv.g_single.out_v, 1, IDLE),
+        # start-up and warm-up (the first-symbol flag: see _upsets_v2_above_mag)
+        ("warm-up flags lost",                  lambda: in_sweep(1),          (surv.warm, surv.wrapped), 0),
+        # the metric minimum
+        ("minimum of the symbol before flipped", lambda: in_sweep(1),         core.delta,         None),
+        ("best-metric flag lost at the end of a sweep", lambda: in_sweep(half - 1), core.best_v,  0),
+        # write enables (flops in this build: one more word, or row, written)
+        ("metric write out of nowhere",         lambda: val(core.commit),     core.u_pm.u_pe.a,   1),
+        ("survivor row written mid-sweep",      lambda: in_sweep(half // 2),  surv.u_rows.wr_q,   1),
+    ]
+
+
+def _upsets_v2_above_mag(dut):
+    """Second chip: upsets after which every path metric is above MAG = 3.
+    The first-symbol flag, set again in mid-sweep, gives every state of the
+    butterflies still to come its reset value (8) for that symbol."""
+    core = dut.dut.u_core
+    in_sweep = lambda i: _val(core.sweep) and _val(core.cnt) == i
+    return [(f"first-symbol flag set again at butterfly {i}", (lambda i=i: in_sweep(i)), core.first, 1)
+            for i in (1, 9, 25)]
+
+
+@vtest(rtl_only=True)
+async def test_upset_recovery(dut):
+    """RTL only: after any upset of a control register the decoder goes on by
+    itself, without reset: it keeps taking symbols and decodes correctly again
+    (possibly shifted) within a few traceback depths."""
+    await _upset_run(dut, _upsets_v2(dut) if V2 else _upsets_v1(dut))
+
+
+# Second chip, with 4-bit saturating metrics (PMW = 4). The core looks for the
+# minimum metric among those of at most MAG = 3 only ("the minimum is at most
+# MAG", viterbi_core_ip.v), which holds in normal operation. After this upset
+# no metric is that small. Until 708a44a no minimum was found, delta kept its
+# old value (0 on a clean stream), nothing was subtracted and the saturating
+# metrics stayed at the top: the traceback started from a stale address and
+# about one decoded bit in twenty was wrong, until a reset (this test failed;
+# it passed with full-range metrics that wrap, PMW = 0). Since 708a44a a sweep
+# with no metric of MAG or less takes MAG off every metric.
+@vtest(v1=False, rtl_only=True)
+async def test_upset_recovery_metrics_above_mag(dut):
+    """RTL only, second chip: after an upset that leaves every path metric
+    above MAG the decoder goes on by itself, as after any other upset. (Before
+    the fix the wrong bits came one in twenty or so: the window is longer.)"""
+    await _upset_run(dut, _upsets_v2_above_mag(dut), gap=16 * D, win=8 * D)
+
+
+async def _upset_run(dut, upsets, gap=8 * D, win=2 * D):
+    """Upsets one after another into a stream with valid held high: `gap`
+    symbols apart, and the last `win` decoded bits before the next upset must
+    be right (possibly shifted). An upset given a fifth item, True, goes in
+    while valid is held low and the core idles."""
+    clock = Clock(dut.clk, 10, unit="ns")
+    cocotb.start_soon(clock.start())
+    dut.core_check_off.value = 1
+    await _reset(dut)
+    val = _val
+
+    # Signals read after a clock edge still show the cycle that just ended; a
+    # value written here replaces what that edge clocked in. So each condition
+    # describes the cycle before the upset.
+
     rng = random.Random(7300 + K)
     N = gap * (len(upsets) + 1)
     info = [rng.randint(0, 1) for _ in range(N)]
@@ -1827,9 +2071,10 @@ async def test_upset_recovery(dut):
     st = {"sent": 0, "what": "none"}
     sender = cocotb.start_soon(_upset_stream(dut, symbols, decoded, st))
     marks = []                        # decoded-bit count when each upset went in
-    for k, (what, cond, sig, value) in enumerate(upsets):
+    for k, (what, cond, sigs, value, *idle) in enumerate(upsets):
         while st["sent"] < gap * (k + 1):
             await RisingEdge(dut.clk)
+        st["pause"] = bool(idle and idle[0])
         for _ in range(4 * (S + D + 20)):
             await RisingEdge(dut.clk)
             if cond():
@@ -1838,10 +2083,10 @@ async def test_upset_recovery(dut):
             raise AssertionError(f"never saw the condition for: {what}")
         marks.append(len(decoded))
         st["what"] = what
-        if value is None:
-            value = val(sig) ^ ((1 << len(sig)) - 1)
         dut._log.info(f"upset {k + 1}: {what}, after {len(decoded)} bits")
-        sig.value = value
+        for sig in (sigs if isinstance(sigs, tuple) else (sigs,)):
+            sig.value = (val(sig) ^ ((1 << len(sig)) - 1)) if value is None else value
+        st["pause"] = False
     await sender
 
     # Before each upset (and at the end) the last `win` decoded bits must be
@@ -1866,7 +2111,7 @@ async def test_upset_recovery(dut):
     dut.core_check_off.value = 0
 
 
-@cocotb.test()
+@vtest()
 async def test_upset_recovery_mode1(dut):
     """RTL only: an upset of the Mode 1 unpacker costs symbols, not the link:
     it goes on asking for bytes and the decoder locks on again."""
@@ -1878,7 +2123,8 @@ async def test_upset_recovery_mode1(dut):
         return
     dut.core_check_off.value = 1
     await _m1_reset(dut)
-    unp = dut.dut.gen_unp_r2.sym_unpacker_inst
+    # the same unpacker on both chips
+    unp = dut.dut.u_unp if V2 else dut.dut.gen_unp_r2.sym_unpacker_inst
 
     def val(h):
         return int(h.value)

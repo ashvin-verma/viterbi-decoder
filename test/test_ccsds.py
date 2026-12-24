@@ -11,8 +11,15 @@ from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge
 
 GL_TEST = os.environ.get("GATES") == "yes"
+# Which chip (see test.py): the transmitter and its pins are the same on both.
+V2 = os.environ.get("TOP", "v2") == "v2"
 # tb.v also drives clk with a 10 ns period, so the cocotb clock must match it.
 PERIOD_NS = 10
+
+
+def vtest(gl=False, **kw):
+    """cocotb.test; gl: also part of the gate-level run (a subset, see test.py)."""
+    return cocotb.test(skip=GL_TEST and not gl, **kw)
 
 ASM = bytes.fromhex("1ACFFC1D")
 # First bytes of the CCSDS pseudo-randomizer sequence (131.0-B, all-ones seed)
@@ -129,7 +136,9 @@ async def _start(dut, rand_en, bypass, rs=False, punc=0, reset=True):
     test_reference_self_check()
     _clock(dut)
     dut.ena.value = 1
-    dut.uio_in.value = punc        # rate code, latched while TX is off
+    # rate code, latched while TX is off (uio_in[7:4] = 0: on the second chip
+    # those are the receive options, read while the receive path is held)
+    dut.uio_in.value = punc
     if reset:
         dut.ui_in.value = 0
         dut.rst_n.value = 0
@@ -189,36 +198,36 @@ def _frames(seed, n, lo=4, hi=40):
     return [bytes(rng.randrange(256) for _ in range(rng.randrange(lo, hi))) for _ in range(n)]
 
 
-@cocotb.test()
+@vtest()
 async def test_ccsds_tx_asm_randomizer_bypass(dut):
     """Encoder bypassed: output bits are ASM followed by randomized data."""
     await _run(dut, _frames(11, 3), rand_en=1, bypass=1)
 
 
-@cocotb.test()
+@vtest(gl=True)
 async def test_ccsds_tx_encoded_stream(dut):
     """Full chain, multiple frames, continuous encoder state across frames."""
     await _run(dut, _frames(12, 4), rand_en=1, bypass=0)
 
 
-@cocotb.test()
+@vtest()
 async def test_ccsds_tx_no_randomizer(dut):
     await _run(dut, _frames(13, 2), rand_en=0, bypass=0)
 
 
-@cocotb.test()
+@vtest()
 async def test_ccsds_tx_backpressure(dut):
     """Random out_ready stalls must not drop or repeat symbols."""
     await _run(dut, _frames(14, 3), rand_en=1, bypass=0, ready_prob=0.4, seed=7)
 
 
-@cocotb.test()
+@vtest()
 async def test_ccsds_tx_randomizer_full_period(dut):
     """A 300-byte all-zero frame exposes the randomizer sequence past its 255-bit period."""
     await _run(dut, [bytes(300)], rand_en=1, bypass=1)
 
 
-@cocotb.test()
+@vtest()
 async def test_ccsds_tx_dump_for_ots_decoder(dut):
     """Eight 223-byte frames through the full chain. With CCSDS_DUMP=<dir>, the
     chip's symbols and the payloads are written out so an off-the-shelf CCSDS
@@ -235,20 +244,20 @@ async def test_ccsds_tx_dump_for_ots_decoder(dut):
             fh.write(b"".join(frames))
 
 
-@cocotb.test()
+@vtest()
 async def test_ccsds_tx_rs_vectors(dut):
     """RS(255,223): with the encoder bypassed, the derandomized byte stream must
     equal gr-satellites' codewords (data + 32 dual-basis parity bytes)."""
     await _run(dut, list(RS_CODEWORDS), rand_en=1, bypass=1, rs=True)
 
 
-@cocotb.test()
+@vtest(gl=True)
 async def test_ccsds_tx_rs_full_chain_backpressure(dut):
     """ASM + RS + randomizer + K=7 encoder with a slow symbol reader."""
     await _run(dut, list(RS_CODEWORDS)[:3], rand_en=1, bypass=0, ready_prob=0.5, seed=5, rs=True)
 
 
-@cocotb.test()
+@vtest()
 async def test_ccsds_tx_rs_dump_for_ots_decoder(dut):
     """Full chain with RS; with CCSDS_DUMP=<dir> writes <dir>/rs/ for
     ots_gr_satellites.py <dir>/rs CCSDS 1 <ber> rs (RS decode enabled)."""
@@ -264,7 +273,7 @@ async def test_ccsds_tx_rs_dump_for_ots_decoder(dut):
             fh.write(b"".join(frames))
 
 
-@cocotb.test()
+@vtest(gl=True)
 async def test_ccsds_tx_punctured(dut):
     """All four punctured rates (131.0-B table 3-1), no G2 inversion, with
     back-pressure; the pattern phase runs on across frames."""
@@ -273,7 +282,7 @@ async def test_ccsds_tx_punctured(dut):
                    seed=punc, punc=punc)
 
 
-@cocotb.test()
+@vtest()
 async def test_ccsds_tx_punctured_dump_for_ots_decoder(dut):
     """Eight 223-byte frames per punctured rate; with CCSDS_DUMP=<dir> writes
     <dir>/p<code>/ for ots_punctured.py (GNU Radio depuncture + gr-satellites)."""
@@ -291,7 +300,7 @@ async def test_ccsds_tx_punctured_dump_for_ots_decoder(dut):
 
 
 # ------------------- transmitter -> decoder (loopback) -------------------
-DEC_D = 32          # decoder traceback depth (project.v D_TB)
+DEC_D = 39 if V2 else 32   # decision depth (project_v2.v: DEPTH = ROWS + 6; project.v: D_TB)
 # The transmitter is K=7 whatever the testbench builds the decoder as (TB_K).
 DEC_K = int(os.environ.get("TB_K", "7"))
 
@@ -307,6 +316,17 @@ def _stream_bits(frames, rand_en, rs=False):
     return out
 
 
+def uo_rx(dut):
+    """uo_out in a decoder mode, as an integer. On the second chip the decoded
+    bit (uo_out[1]) is a flop without reset: X in simulation until the first
+    bit is out, and read as 0 here while dec_bit_valid (uo_out[0]) is low. An
+    X anywhere else raises, as int() of the value does."""
+    bits = str(dut.uo_out.value).lower()
+    if bits[-1] == "0" and bits[-2] not in "01":
+        bits = bits[:-2] + "0" + bits[-1]
+    return int(bits, 2)
+
+
 async def _decode_mode0(dut, syms):
     """Feed (c0, c1) pairs to the decoder in Mode 0, waiting for ready each time,
     then D-1 zero symbols. Returns the decoded bits."""
@@ -315,24 +335,26 @@ async def _decode_mode0(dut, syms):
     async def collect():
         while not done:
             await RisingEdge(dut.clk)
-            uo = int(dut.uo_out.value)
+            uo = uo_rx(dut)
             if uo & 1:
                 out.append(uo >> 1 & 1)
 
     task = cocotb.start_soon(collect())
-    limit = 2000 if GL_TEST else 400
+    limit = 2000 if (GL_TEST and not V2) else 400
     for c0, c1 in list(syms) + [(0, 0)] * (DEC_D - 1):
         for _ in range(limit):
             await RisingEdge(dut.clk)
-            if int(dut.uo_out.value) >> 2 & 1:
+            if uo_rx(dut) >> 2 & 1:
                 break
         else:
             raise AssertionError(f"rx_sym_ready stuck low after {len(out)} decoded bits")
+        if V2:
+            dut.uio_in.value = 0b0101     # hard decisions: doubt 1 (see HARD_DOUBT in test.py)
         await FallingEdge(dut.clk)
         dut.ui_in.value = 1 | (c1 << 1) | (c0 << 2)
         await FallingEdge(dut.clk)
         dut.ui_in.value = 0
-    await ClockCycles(dut.clk, 200 if GL_TEST else 150)
+    await ClockCycles(dut.clk, 200 if (GL_TEST and not V2) else 150)
     done.append(1)
     await task
     return out
@@ -359,7 +381,7 @@ async def _loopback(dut, frames, rand_en, rs, check_to):
     assert not errs, f"{len(errs)}/{n} decoded bits differ, first at {errs[:8]}"
 
 
-@cocotb.test()
+@vtest(gl=True)
 async def test_tx_rx_loopback_rate_half(dut):
     """The decoder must decode the transmitter's own output in forward time.
     Plain frames; the last one ends in a zero byte, so the encoder is back in
@@ -369,7 +391,7 @@ async def test_tx_rx_loopback_rate_half(dut):
     await _loopback(dut, frames, rand_en=0, rs=False, check_to=None)
 
 
-@cocotb.test()
+@vtest()
 async def test_tx_rx_loopback_rs_randomized(dut):
     """Loopback through the full CCSDS chain (RS + randomizer). The stream ends
     unterminated, so the last 64 bits (inside the flush) are not checked; the
