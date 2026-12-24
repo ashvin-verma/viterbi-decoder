@@ -4,7 +4,8 @@ rtl/top_hs.v (tb_hs_top.v), through the AXI4-Lite port. See run_top.sh.
 Checked against independent references: the BER lane's counters against
 model/hsv_model.cpp (hw mode), the noise channel of the receive chain against
 the same generator written in Python (below), and the frames that come out
-against the frames sent (encoder: zynq_zc7020/validate/ccsds_ref.py).
+against the frames sent (encoder: zynq_zc7020/validate/ccsds_ref.py), also
+after a trip through the DMA and the memory model of tb_hs_top.v.
 """
 import os
 import random
@@ -15,7 +16,7 @@ import sys
 import cocotb
 import cocotb.utils
 from cocotb.task import bridge, resume
-from cocotb.triggers import ClockCycles, RisingEdge
+from cocotb.triggers import ClockCycles, RisingEdge, Timer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "host"))
@@ -338,51 +339,150 @@ async def test_rx_wrong_expectation_and_slip(dut):
     await bridge(body)()
 
 
+class SimMem:
+    """The memory model of tb_hs_top.v (hsv_axi_mem) as the board's DDR, in
+    place of hs_board.PynqMem: buffers handed out one after the other, each at
+    skew bytes into a 128-byte block (the DMA cuts its bursts there), written
+    and read through VPI."""
+
+    class Buf:
+        def __init__(self, addr):
+            self.addr = addr
+
+    def __init__(self, dut, start=0x1000, skew=0):
+        self.m, self.top, self.skew = dut.dut.u_system.u_mem.mem, start, skew
+
+    def alloc(self, nwords):
+        a = (self.top + 127) // 128 * 128 + self.skew
+        self.top = a + 8 * nwords
+        return self.Buf(a)
+
+    def write(self, buf, words):
+        resume(self._write)(buf, words)
+
+    async def _write(self, buf, words):
+        for i, w in enumerate(words):
+            self.m[buf.addr // 8 + i].value = w
+        await Timer(1, "ns")
+
+    def read(self, buf, n):
+        return resume(self._read)(buf, n)
+
+    async def _read(self, buf, n):
+        return [int(self.m[buf.addr // 8 + i].value) for i in range(n)]
+
+    def free(self, buf):
+        pass
+
+
+class SimTime:
+    @staticmethod
+    def monotonic():
+        return cocotb.utils.get_sim_time("ns") * 1e-9
+
+    @staticmethod
+    def sleep(s):
+        SimTime.bus.idle(max(1, int(min(s, 150e-6) * 50e6)))      # (50 ms of settling time would take hours)
+
+
 @cocotb.test()
-async def test_rx_host_fifo(dut):
-    """Two different signals through the host FIFOs, noisy, stream 1 inverted
-    and with a symbol too many in front, depth 2; frames read from the rings."""
+async def test_rx_dma(dut):
+    """Two different noisy signals from memory through the DMA, stream 1
+    inverted and a symbol late, depth 2 (frames of 56 words, five bursts and
+    more each); the memory pauses at random on every handshake (a quarter of
+    the clocks). The frames written back into memory must be those sent, the
+    chain must have had a symbol in every clock, and the memory model must
+    not have seen a protocol fault."""
+    bus = await boot(dut)
+    sysm = dut.dut.u_system
+    sysm.hp_stall.value, sysm.hp_rlat.value = 64, 12
+
+    def body():
+        real, hb.time = hb.time, SimTime
+        SimTime.bus = bus
+        try:
+            b = hb.Board(bus)
+            rx_common(dut, b, bus)
+            rng, depth, nfr = random.Random(11), 2, 5
+            frames, soft = [], []
+            for s in range(2):
+                fr = [rng.randbytes(223 * depth) for _ in range(nfr)]
+                bits = [x for f in fr for x in hc.frame_bits(f, depth)] + hc.cr.bits_msb(hc.cr.ASM) + [rng.randrange(2) for _ in range(900)]
+                ch = [rng.randrange(2)] * s + [c ^ s for c in hc.encode(bits, 0)]
+                frames.append(fr)
+                soft.append(hc.quantise(ch, -0.2, rng, gain=3.0))
+            words = hc.pack_pairs(*soft)
+            b.rx_setup(0, depth)
+            b.rx_start()
+            mem = SimMem(dut, skew=0x38)
+            recs, st, t_in = b.rx_dma(mem, words, 223 * depth, settle=100e-6)
+            g, cnt = b.rx_counters()
+            s0 = b.rx_status()
+            b.rx_stop()
+            dut._log.info("DMA %s, chain %s %s %s", st, s0, g, cnt)
+            for k in ("read_error", "write_error", "full0", "full1", "fifo_ovf0", "fifo_ovf1"):
+                assert st[k] == 0, k
+            assert st["drained"] and st["write_idle"] and st["words_read"] == len(words)
+            assert s0["inv"] == [0, 1] and s0["ovf"] == [0, 0]
+            assert g["symbols"] == 16 * len(words)
+            for s in range(2):
+                out = [f for f, _, _, _ in recs[s]]
+                dut._log.info("stream %d: %d of %d frames back in memory", s, len(out), nfr)
+                assert len(out) >= nfr - 2 and out == frames[s][-len(out):]
+                assert [n for _, _, _, n in recs[s]] == list(range(len(out)))
+                assert not any(fl for _, fl, _, _ in recs[s])
+                assert cnt[s]["frames"] == len(out) and st["out_frames"][s] == len(out)
+                assert st["out_words"][s] == len(out) * (56 + 1)
+            assert cnt[1]["slips"] == 1
+        finally:
+            hb.time = real
+
+    await bridge(body)()
+    tb = dut
+    n, span = int(tb.dma_syms.value), int(tb.dma_last.value) - int(tb.dma_first.value) + 1
+    errs, nar, naw, mx = (int(x.value) for x in (sysm.hp_errors, sysm.hp_ar, sysm.hp_aw, sysm.hp_max_rd))
+    dut._log.info("chain: %d symbols from the DMA in %d clk_r cycles; memory: %d reads, %d writes, "
+                  "up to %d reads in flight, %d faults", n, span, nar, naw, mx, errs)
+    assert errs == 0 and mx >= 2
+    assert span - n <= 16, "the chain waited for symbols"
+
+
+@cocotb.test()
+async def test_rx_dma_buffer_full(dut):
+    """Buffers that hold two frames and a bit: the third frame is dropped and
+    flagged, the two before it are whole. Then writing is started again into
+    new buffers and the next signal goes through as well."""
     bus = await boot(dut)
 
     def body():
-        b = hb.Board(bus)
-        rx_common(dut, b, bus)
-        rng, depth, nfr = random.Random(11), 2, 5
-        frames, words = [], []
-        for s in range(2):
-            fr = [rng.randbytes(223 * depth) for _ in range(nfr)]
-            bits = [x for f in fr for x in hc.frame_bits(f, depth)] + hc.cr.bits_msb(hc.cr.ASM) + [rng.randrange(2) for _ in range(900)]
-            ch = [rng.randrange(2)] * s + [c ^ s for c in hc.encode(bits, 0)]
-            frames.append(fr)
-            words.append(hc.pack_soft(hc.quantise(ch, -0.2, rng, gain=3.0)))
-        b.rx_setup(0, depth)
-        b.rx_start()
-        got, seen = [[], []], [0, 0]
-
-        def drain():
-            _, st = b.rx_counters()
-            for s in range(2):
-                got[s] += b.rx_ring(s, seen[s], st[s]["ring"] - seen[s])
-                seen[s] = st[s]["ring"]
-            return st
-
-        for k in range(0, max(map(len, words)), 256):
-            for s in range(2):
-                b.rx_push(s, words[s][k:k + 256])
-            drain()
-        bus.idle(4000)
-        st = drain()
-        s0 = b.rx_status()
-        b.rx_stop()
-        dut._log.info("%s %s", s0, st)
-        assert s0["inv"] == [0, 1] and s0["host_ovf"] == [0, 0] and s0["ovf"] == [0, 0]
-        for s in range(2):
-            out = [f for f, bad in hb.Board.frames_of(got[s], 223 * depth) if not bad]
-            dut._log.info("stream %d: %d of %d frames out", s, len(out), nfr)
-            assert len(out) >= nfr - 2 and out == frames[s][-len(out):]
-        assert st[1]["slips"] == 1
+        real, hb.time = hb.time, SimTime
+        SimTime.bus = bus
+        try:
+            b = hb.Board(bus)
+            rx_common(dut, b, bus)
+            rng = random.Random(12)
+            mem = SimMem(dut)
+            for rnd, nbuf in ((0, 2 * 29 + 5), (1, None)):
+                fr = [rng.randbytes(223) for _ in range(4)]
+                lead = [rng.randrange(2) for _ in range(256)]           # the decoder settles meanwhile
+                bits = lead + [x for f in fr for x in hc.frame_bits(f, 1)] + hc.cr.bits_msb(hc.cr.ASM) + [rng.randrange(2) for _ in range(900)]
+                sym = hc.quantise(hc.encode(bits, 4), 7.0, rng)          # 7/8, clean
+                b.rx_setup(4, 1)
+                b.rx_start()
+                recs, st, _ = b.rx_dma(mem, hc.pack_pairs(sym, sym), 223, out_words=nbuf, settle=100e-6)
+                b.rx_stop()
+                dut._log.info("round %d: DMA %s, %s frames", rnd, st, [len(r) for r in recs])
+                for s in range(2):
+                    out = [f for f, _, _, _ in recs[s]]
+                    assert out == fr[:len(out)] and len(out) == (2 if nbuf else 4), (s, len(out))
+                    assert st["full%d" % s] == (1 if nbuf else 0)
+                    assert st["out_frames"][s] == 4
+                assert st["write_error"] == st["read_error"] == 0
+        finally:
+            hb.time = real
 
     await bridge(body)()
+    assert int(dut.dut.u_system.hp_errors.value) == 0
 
 
 @cocotb.test()
@@ -391,17 +491,9 @@ async def test_commands(dut):
     are, with the simulation's clock instead of the wall clock."""
     bus = await boot(dut)
 
-    class SimTime:
-        @staticmethod
-        def monotonic():
-            return cocotb.utils.get_sim_time("ns") * 1e-9
-
-        @staticmethod
-        def sleep(s):
-            bus.idle(max(1, int(min(s, 150e-6) * 50e6)))      # (50 ms of settling time would take hours)
-
     def body():
         real, hb.time = hb.time, SimTime
+        SimTime.bus = bus
         try:
             b = hb.Board(bus)
             p = b.ber_point(0, 2.0, seconds=60e-6, seed=3)
@@ -414,6 +506,7 @@ async def test_commands(dut):
                 assert c["frames"] >= 5 and c["bad"] == 0 and c["corrected"] > 0
             sys.argv = ["hs_board.py", "decode", "--rate", "7/8", "--ebn0", "6", "--frames", "6"]
             hb.LocalBus = lambda: bus
+            hb.DmaMem = lambda: SimMem(dut, skew=0x08)
             hb.main()
         finally:
             hb.time = real
