@@ -5,7 +5,7 @@ and the CCSDS receive chain.
   hs_board.py [bus] info
   hs_board.py [bus] ber  --rate 1/2 --ebn0 3,4,5 [--seconds 10] [--errors 1000] [--qmode 15|8|hard] [--lanes 4]
   hs_board.py [bus] fer  --rate 1/2 --ebn0 2.0,2.2 [--depth 5] [--seconds 10]
-  hs_board.py [bus] decode --rate 1/2 [--ebn0 4] [--depth 1] [--frames 20]
+  hs_board.py --local decode --rate 1/2 [--ebn0 4] [--depth 1] [--frames 20]
 
 bus:  --local              on the board, as root, through /dev/mem (default)
       --agent http://<board>:<port>
@@ -18,8 +18,11 @@ ber     every lane measures the same point with its own noise; prints decoded
         union bound.
 fer     the receive chain on its on-chip signal: frames of the concatenated
         code (Reed-Solomon 255,223, interleaving depth 1..8) with noise.
-decode  the receive chain on symbols sent from here through the host FIFOs:
-        random frames, noise from this program, frames read back and compared.
+decode  the receive chain on symbols from DDR (rtl/hsv_dma.v): random frames
+        on both streams, noise from this program, written to a DMA buffer;
+        the chain's DMA reads it at its own rate and writes the frames to a
+        buffer per stream, which are read back and compared. On the board
+        only (--local): the buffers come from PYNQ's allocator.
 
 The register sequences run against the RTL in sim/test_hs_top.py. They have not
 been run on hardware.
@@ -37,6 +40,7 @@ import hs_ccsds as hc  # noqa: E402
 
 BASE, SIZE = 0x43C00000, 0x40000
 SYS, BER, RX = 0x00000, 0x01000, 0x10000
+DMA = RX + 0x80
 MAGIC = 0x48535631
 F_ACLK = 50e6
 RATES = {"1/2": 0, "2/3": 1, "3/4": 2, "5/6": 3, "7/8": 4}
@@ -76,6 +80,49 @@ class LocalBus:
             elif k == "sleep":
                 time.sleep(op[1] / 1000)
         return res
+
+
+class PynqMem:
+    """DMA buffers on the board: PYNQ's allocator (contiguous memory with a
+    physical address). S_AXI_HP0 does not look into the processor's caches, so
+    a buffer is flushed before the DMA reads it and invalidated before what the
+    DMA wrote is read. The port must be in its 64-bit mode (bit 0 of
+    AFI_RDCHAN_CTRL and AFI_WRCHAN_CTRL, 0xF8008000/14, cleared here; it is
+    the reset value)."""
+
+    AFI0 = 0xF8008000
+
+    class Buf:
+        def __init__(self, raw):
+            self.raw = raw
+            self.addr = int(getattr(raw, "physical_address", None) or raw.device_address)
+
+    def __init__(self):
+        import mmap
+        from pynq import allocate
+        import numpy
+        self.allocate, self.np = allocate, numpy
+        fd = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
+        afi = memoryview(mmap.mmap(fd, 0x1000, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE, offset=self.AFI0)).cast("I")
+        os.close(fd)
+        for off in (0x00, 0x14):
+            if afi[off // 4] & 1:
+                print(f"AFI0 register {self.AFI0 + off:#x} was in 32-bit mode; setting 64-bit", file=sys.stderr)
+                afi[off // 4] = afi[off // 4] & ~1
+
+    def alloc(self, nwords):
+        return self.Buf(self.allocate(shape=(max(nwords, 1),), dtype="u8"))
+
+    def write(self, buf, words):
+        buf.raw[:len(words)] = self.np.array(words, dtype=self.np.uint64)
+        buf.raw.flush()
+
+    def read(self, buf, n):
+        buf.raw.invalidate()
+        return [int(x) for x in buf.raw[:n]]
+
+    def free(self, buf):
+        buf.raw.freebuffer()
 
 
 class AgentSession:
@@ -241,31 +288,80 @@ class Board:
     def rx_status(self):
         s = self.bus.run([["r", RX + 4, 1]])[0][0]
         return {"running": s & 1, "lock": [s >> 2 & 1, s >> 3 & 1], "inv": [s >> 4 & 1, s >> 5 & 1],
-                "ovf": [s >> 6 & 1, s >> 7 & 1], "host_ovf": [s >> 8 & 1, s >> 9 & 1]}
+                "ovf": [s >> 6 & 1, s >> 7 & 1]}
 
     NAMES = ("frames", "bad", "flagged", "undetected", "bytes_wrong", "codewords", "cw_failed", "corrected",
-             "slips", "windows", "mis", "lock_losses", "ring", "fifo")
+             "slips", "windows", "mis", "lock_losses", "ring")
 
     def rx_counters(self):
         res = self.bus.run([["w", RX, 4], ["wait", RX + 4, 2, 2, 100], ["r", RX + 0x40, 4],
-                            ["r", RX + 0x100, 14], ["r", RX + 0x140, 14]])
+                            ["r", RX + 0x100, 13], ["r", RX + 0x140, 13]])
         g = res[1]
         return ({"raw": g[0] | g[1] << 32, "symbols": g[2] | g[3] << 32},
                 [dict(zip(self.NAMES, v)) for v in res[2:4]])
 
-    def rx_push(self, stream, words, room_ms=1000):
-        """Words into a stream's FIFO, waiting for room as needed (single writer)."""
-        at, k = RX + 0x2000 + 0x1000 * stream, 0
-        end = time.monotonic() + room_ms / 1000
-        while k < len(words):
-            room = 1024 - self.bus.run([["r", RX + 0x134 + 0x40 * stream, 1]])[0][0]
-            if room > 0:
-                n = min(room, len(words) - k)
-                self.bus.run([["wn", at, words[k:k + n]]])
-                k += n
-                end = time.monotonic() + room_ms / 1000
-            elif time.monotonic() > end:
-                raise RuntimeError("host FIFO does not drain: is the chain running?")
+    DMA_BITS = ("reading", "writing", "write_idle", "read_error", "write_error", "full0", "full1",
+                "fifo_ovf0", "fifo_ovf1", "drained")
+
+    def rx_dma_status(self):
+        v = self.bus.run([["r", DMA + 0x18, 1], ["r", DMA + 0x1C, 1], ["r", DMA + 0x20, 4]])
+        st = {k: v[0][0] >> i & 1 for i, k in enumerate(self.DMA_BITS)}
+        st.update(words_read=v[1][0], out_words=v[2][0:2], out_frames=v[2][2:4])
+        return st
+
+    def rx_dma(self, mem, words, nbytes, frames=None, out_words=None, timeout=10.0, settle=0.02):
+        """Symbol words (hs_ccsds.pack_pairs) through the running chain by DMA:
+        from a buffer in DDR into the chain at its own rate, frames of nbytes
+        back into a buffer per stream. Waits (timeout) until all symbols are in
+        the chain, then until per stream frames[s] frames are out, settle
+        seconds at the most, then until the last write is done. mem hands out the buffers (PynqMem
+        on the board). Returns ([records of stream 0, of stream 1], status,
+        seconds from the start until the last symbol was in the chain)."""
+        per = (nbytes + 7) // 8 + 1
+        if out_words is None:
+            out_words = per * (max(frames) if frames else len(words) // per) + 64
+        inb, outs = mem.alloc(len(words)), [mem.alloc(out_words) for _ in range(2)]
+        try:
+            mem.write(inb, words)
+            r = self.bus.run([["r", DMA + 0x18, 1],
+                              ["w", DMA + 0x00, inb.addr], ["w", DMA + 0x04, len(words)],
+                              ["w", DMA + 0x08, outs[0].addr], ["w", DMA + 0x0C, out_words],
+                              ["w", DMA + 0x10, outs[1].addr], ["w", DMA + 0x14, out_words],
+                              ["w", DMA + 0x18, 4], ["w", DMA + 0x18, 1]])
+            if r[0][0] & 1:
+                raise RuntimeError("the DMA is still reading")
+            t0 = time.monotonic()
+            while not self.bus.run([["wait", DMA + 0x18, 0x201, 0x200, 100]])[0][1]:
+                if time.monotonic() - t0 > timeout:
+                    raise RuntimeError(f"DMA input does not finish: {self.rx_dma_status()}")
+            t_in = time.monotonic() - t0
+            end = time.monotonic() + settle
+            while time.monotonic() < end:
+                n = self.bus.run([["r", DMA + 0x28, 2]])[0]
+                if frames and all(n[s] >= frames[s] for s in range(2)):
+                    break
+                time.sleep(min(0.002, settle))
+            self.bus.run([["wait", DMA + 0x18, 4, 4, 100]])
+            st = self.rx_dma_status()
+            recs = [self.records_of(mem.read(outs[s], min(st["out_words"][s], out_words)), nbytes) for s in range(2)]
+            return recs, st, t_in
+        finally:
+            for buf in [inb] + outs:
+                mem.free(buf)
+
+    @staticmethod
+    def records_of(words, nbytes):
+        """Words the DMA wrote for a stream -> [(frame bytes, flagged, differs from the
+        expected frame, frame number)] (record format: rtl/hsv_dma.v)."""
+        k, n, out = 0, (nbytes + 7) // 8, []
+        while k + n < len(words):
+            st = words[k + n]
+            if st >> 24 & 0xFF != 0xA5 or st & 0xFFFF != nbytes:
+                raise ValueError(f"no status word at word {k + n}: {st:#018x}")
+            data = b"".join(w.to_bytes(8, "little") for w in words[k:k + n])[:nbytes]
+            out.append((data, bool(st >> 16 & 1), bool(st >> 17 & 1), st >> 32))
+            k += n + 1
+        return out
 
     def rx_ring(self, stream, start, count):
         """count ring words from number start on, with flags: [(word, flags)]."""
@@ -333,6 +429,8 @@ def main():
     ap.add_argument("--frames", type=int, default=20)
     a = ap.parse_args()
     if a.agent:
+        if a.cmd == "decode":
+            raise SystemExit("decode needs DMA buffers in the board's memory: run it on the board (--local)")
         with AgentSession(a.agent) as bus:
             command(a, Board(bus))
     else:
@@ -363,27 +461,26 @@ def command(a, b):
         num, den = hc.RATE[rate]
         esn0 = points[0] + 10 * math.log10(num / den * 223 / 255)
         rng = random.Random(a.frames)
-        frames = [hc.rand_bytes(rng, 223 * a.depth) for _ in range(a.frames)]
-        tail = hc.cr.bits_msb(hc.cr.ASM) + [rng.randrange(2) for _ in range(800)]
-        bits = [x for f in frames for x in hc.frame_bits(f, a.depth)] + tail
-        soft = hc.quantise(hc.encode(bits, rate), esn0, rng)
+        frames, soft = [], []
+        for s in range(2):
+            frames.append([hc.rand_bytes(rng, 223 * a.depth) for _ in range(a.frames)])
+            tail = hc.cr.bits_msb(hc.cr.ASM) + [rng.randrange(2) for _ in range(800)]
+            bits = [x for f in frames[s] for x in hc.frame_bits(f, a.depth)] + tail
+            soft.append(hc.quantise(hc.encode(bits, rate), esn0, rng))
+        words = hc.pack_pairs(*soft)
         b.rx_setup(rate, a.depth)
         b.rx_start()
-        got, seen, words = [], 0, hc.pack_soft(soft)
-        t0 = time.monotonic()
-        for k in range(0, len(words), 512):          # 512 words in, then what has come out
-            b.rx_push(0, words[k:k + 512])
-            n = b.rx_counters()[1][0]["ring"]
-            got += b.rx_ring(0, seen, n - seen)
-            seen = n
-        time.sleep(0.05)
-        n = b.rx_counters()[1][0]["ring"]
-        got += b.rx_ring(0, seen, n - seen)
-        dt = time.monotonic() - t0
+        recs, st, t_in = b.rx_dma(DmaMem(), words, 223 * a.depth, frames=[a.frames] * 2)
         b.rx_stop()
-        out = [f for f, _ in Board.frames_of(got, 223 * a.depth)]
-        ok = sum(f in frames for f in out)
-        print(f"{len(frames)} frames sent, {len(out)} received, {ok} of them right; {len(soft) / dt / 1e6:.2f} Msymbol/s; {b.rx_status()}")
+        for s in range(2):
+            ok = sum(f in frames[s] for f, _, _, _ in recs[s])
+            print(f"stream {s}: {len(frames[s])} frames sent, {len(recs[s])} received, {ok} of them right, "
+                  f"{sum(fl for _, fl, _, _ in recs[s])} flagged")
+        print(f"{16 * len(words)} symbols in {t_in * 1e3:.2f} ms ({16 * len(words) / max(t_in, 1e-9) / 1e6:.1f} Msymbol/s, "
+              f"with this program's polling); DMA {st}")
+
+
+DmaMem = PynqMem            # (the simulation puts its memory model here)
 
 
 if __name__ == "__main__":

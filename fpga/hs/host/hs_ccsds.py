@@ -1,6 +1,6 @@
 """Signals for the receive chain of the full build (rtl/hsv_rx_unit.v): CCSDS
 131.0-B frames as channel symbols, closed loops for the loop memory, soft
-symbols for the host FIFOs. Pure Python, no numpy, so it also runs on the
+symbols for the DMA. Pure Python, no numpy, so it also runs on the
 board. The coding itself is fpga/zynq_zc7020/validate/ccsds_ref.py."""
 import os
 import random
@@ -78,11 +78,15 @@ def pack_loop(sym):
     return [sum(b << i for i, b in enumerate(sym[k:k + 32])) for k in range(0, len(sym), 32)]
 
 
-def pack_soft(sym):
-    """{hard, mag} nibbles -> FIFO words, first symbol in bits 3:0; padded with
-    erasures (mag 0) to whole words."""
-    sym = list(sym) + [0] * (-len(sym) % 8)
-    return [sum((s & 15) << 4 * i for i, s in enumerate(sym[k:k + 8])) for k in range(0, len(sym), 8)]
+def pack_pairs(s0, s1=()):
+    """Two streams' {hard, mag} symbols -> 64-bit words for the DMA (rtl/hsv_dma.v):
+    byte k holds symbol k of stream 0 in bits 3:0 and of stream 1 in bits 7:4,
+    eight bytes to a word, the first in bits 7:0. The shorter stream and the
+    last word are filled up with erasures (mag 0)."""
+    n = max(len(s0), len(s1))
+    n += -n % 8
+    b = bytes(((s0[k] & 15) if k < len(s0) else 0) | (((s1[k] & 15) if k < len(s1) else 0) << 4) for k in range(n))
+    return [int.from_bytes(b[i:i + 8], "little") for i in range(0, n, 8)]
 
 
 def quantise(chan, esn0_db, rng=None, gain=4.0):
