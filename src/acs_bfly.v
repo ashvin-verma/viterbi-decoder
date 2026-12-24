@@ -24,6 +24,7 @@ module acs_bfly #(
     parameter int W  = 5,    // metric
     parameter int BW = 3,    // branch cost
     parameter int DW = 2,    // delta
+    parameter bit TIE0 = 1'b0, // 1: the bank 0 word (pm0) wins the ties of both compares
     parameter bit SAT = 1'b0 // saturate at 2^W - 1; needs 2^W >= 2 * (largest delta)
 ) (
     input  wire [W-1:0]  pm0,
@@ -39,7 +40,7 @@ module acs_bfly #(
   wire signed [W:0]  diff = $signed({1'b0, pm1}) - $signed({1'b0, pm0});
   wire signed [BW:0] lim  = $signed({1'b0, bm_e}) - $signed({1'b0, bm_n});
   assign dec0 = diff < lim;
-  assign dec1 = diff > -lim;
+  assign dec1 = TIE0 ? (diff >= -lim) : (diff > -lim);
 
   // branch cost less delta, modulo 2^(W+1). The sum is 0 .. 2^W - 1 + 2 * MAG,
   // less than 2^(W+1), so its bit W alone says that it does not fit.

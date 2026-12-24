@@ -14,9 +14,33 @@ module gf180mcu_fd_sc_mcu7t5v0__and2_1 (input wire A1, input wire A2, output wir
   assign Z = A1 & A2;
 endmodule
 
+module gf180mcu_fd_sc_mcu7t5v0__and2_2 (input wire A1, input wire A2, output wire Z);
+  assign Z = A1 & A2;
+endmodule
+
 // Same three product terms as the PDK model: the I0 & I1 term keeps Z steady
 // when S changes with both inputs equal, which is what lets the cell hold its
 // own output (Z wired back to I0).
 module gf180mcu_fd_sc_mcu7t5v0__mux2_2 (input wire I0, input wire I1, input wire S, output wire Z);
   assign Z = (I0 & I1) | (~S & I0) | (S & I1);
+endmodule
+
+module gf180mcu_fd_sc_mcu7t5v0__mux2_4 (input wire I0, input wire I1, input wire S, output wire Z);
+  assign Z = (I0 & I1) | (~S & I0) | (S & I1);
+endmodule
+
+module gf180mcu_fd_sc_mcu7t5v0__buf_1 (input wire I, output wire Z);
+  assign Z = I;
+endmodule
+
+module gf180mcu_fd_sc_mcu7t5v0__buf_2 (input wire I, output wire Z);
+  assign Z = I;
+endmodule
+
+module gf180mcu_fd_sc_mcu7t5v0__buf_3 (input wire I, output wire Z);
+  assign Z = I;
+endmodule
+
+module gf180mcu_fd_sc_mcu7t5v0__buf_4 (input wire I, output wire Z);
+  assign Z = I;
 endmodule

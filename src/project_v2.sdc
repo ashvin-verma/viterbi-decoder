@@ -80,7 +80,9 @@ if { [info exists ::env(OPENLANE_SDC_IDEAL_CLOCKS)] && $::env(OPENLANE_SDC_IDEAL
 # "is not a valid endpoint" and then does it.)
 set vit_T    $::env(CLOCK_PERIOD)
 set vit_half [expr {$vit_T / 2.0}]
-set vit_d    [get_pins -quiet {*.u_l/I1 *.u_l/D}]
+# (A1: the data pin when the Sky130 latch is a mux2_1, VITERBI_SKY130_MUXLATCH;
+#  its enable pin is S, as on GF180)
+set vit_d    [get_pins -quiet {*.u_l/I1 *.u_l/D *.u_l/A1}]
 set vit_g    [get_pins -quiet {*.u_l/S *.u_l/GATE}]
 set vit_pul  [get_pins -quiet {*.u_w.u_en/A1 *.u_w.u_en/A}]
 set vit_sel  [get_pins -quiet {*.u_w.u_en/A2 *.u_w.u_en/B}]

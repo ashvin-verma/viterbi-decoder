@@ -20,10 +20,13 @@
 //
 // Each word carries one more bit, the survivor decision of its state. Nothing
 // reads it through the memory: all S of them are the survivor row, in address
-// order, complete from half a cycle after the last write.
+// order, complete from half a cycle after the last write. DEC = 0 leaves the
+// bit out (dec_row is 0), for a survivor unit that collects the decisions
+// itself (surv_unit, PACK).
 module pm_mem #(
     parameter int M = 6,
-    parameter int W = 5
+    parameter int W = 5,
+    parameter bit DEC = 1'b1
 ) (
     input  wire              clk,
     input  wire [M-2:0]      cnt,    // butterfly read in this cycle
@@ -69,17 +72,27 @@ module pm_mem #(
   genvar h, w;
   generate
     for (h = 0; h < 4; h = h + 1) begin : g_half
-      wire [H-1:0]   sel = H'(1) << a[h];
+      wire [H-1:0]   sel_i = H'(1) << a[h];
+      wire [H-1:0]   sel;           // a word's select has W + 1 loads: a driver of its own behind the decoder's gate
       wire [H*W-1:0] gated;
       for (w = 0; w < H; w = w + 1) begin : g_word
         localparam int            BANK = h / 2;
         localparam logic [AW-1:0] WORD = AW'(2*w + (h % 2));
         localparam int            ADDR = int'({(^WORD) ^ (BANK == 1), WORD});
         wire [W:0] q;
-        vit_word #(.W(W + 1)) u_w (
-          .clk(clk), .pulse(pul[h]), .sel(sel[w]),
-          .d((BANK == 1) ? {dec1, wr1} : {dec0, wr0}), .q(q)
-        );
+        vit_buf #(.DRIVE(1)) u_sb (.a(sel_i[w]), .z(sel[w]));
+        if (DEC) begin : g_dec
+          vit_word #(.W(W + 1), .STRONG({1'b1, {W{1'b0}}})) u_w (   // the decision bit loads every survivor row
+            .clk(clk), .pulse(pul[h]), .sel(sel[w]),
+            .d((BANK == 1) ? {dec1, wr1} : {dec0, wr0}), .q(q)
+          );
+        end else begin : g_nodec
+          vit_word #(.W(W)) u_w (
+            .clk(clk), .pulse(pul[h]), .sel(sel[w]),
+            .d((BANK == 1) ? wr1 : wr0), .q(q[W-1:0])
+          );
+          assign q[W] = 1'b0;
+        end
         assign dec_row[ADDR]    = q[W];
         assign gated[w*W +: W]  = q[W-1:0] & {W{sel[w]}};
       end
