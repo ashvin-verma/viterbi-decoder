@@ -1,6 +1,8 @@
 # Full build (full_build.tcl) from PowerShell; see run_ooc.ps1 for why not Git Bash.
 #   run_full.ps1 -Tag full12 -Lanes 12 -Mult 21.0 -DivB 3 -DivR 3.0 -Floorplan floorplan_full.tcl
-# Results in D:/viterbi-ci/v2/fpga/runs/<Tag>; the processing system is made once in D:/viterbi-ci/v2/fpga/bd.
+# Results in D:/viterbi-ci/v2/fpga/runs/<Tag>; the processing system is made once in -Bd
+# (D:/viterbi-ci/v2/fpga/bd_hp, with the HP0 port for the DMA; builds up to commit 019d70c used
+# D:/viterbi-ci/v2/fpga/bd, without it).
 param(
     [Parameter(Mandatory)][string]$Tag,
     [int]$Lanes = 12,
@@ -13,12 +15,13 @@ param(
     [string]$Route = "Explore",
     [string]$PhysOpt = "AggressiveExplore",
     [string]$SynthDcp = "",
+    [string]$Bd = "D:/viterbi-ci/v2/fpga/bd_hp",
     [switch]$BitAnyway
 )
 if ($Tag -notmatch '^[A-Za-z0-9_.-]+$') { throw "bad tag" }
 $hs  = (Resolve-Path "$PSScriptRoot\..").Path -replace '\\', '/'
 $out = "D:/viterbi-ci/v2/fpga/runs/$Tag"
-$bd  = "D:/viterbi-ci/v2/fpga/bd"
+$bd  = $Bd
 $viv = "D:\Xilinx\Vivado\2024.2\bin\vivado.bat"
 function Test-Ready {
     $free = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
