@@ -139,7 +139,7 @@ Measured on the routed designs (static timing, at the project pins, before the T
 | Outputs: unchanged after the rising edge (fast corner) | 2 ns | 0.8 ns |
 | Input to output, combinational (slow corner) | 13 ns | 4 ns |
 
-- Both builds meet timing at every corner at these clocks; at the typical corner (25 C) the GF180 build has 15 ns of setup margin and the Sky130 build 6 ns.
+- Both builds meet timing at every corner at these clocks; at the typical corner (25 C) the GF180 build has 19 ns of setup margin and the Sky130 build 6 ns.
 - The inputs have no synchronizers. Change them on the falling clock edge, and sample the outputs just before the next rising edge; add the multiplexer's delay to the figures above.
 - **Reset:** after `rst_n` rises, as after `ui_in[6]` falls, the receive path stays in reset for two more rising edges and shows not-ready. Wait for ready before sending.
 - **Transmitter reset:** the transmitter resets, and latches the rate code from `uio[2:0]`, on rising clock edges while `ui_in[6]` is low or `rst_n` is low. Give it at least one rising edge in that state before raising `ui_in[6]`. A reset pulse with the clock stopped does not reach it.
