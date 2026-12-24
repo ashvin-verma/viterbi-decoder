@@ -4,10 +4,11 @@
 // two places where the frames go.
 //
 // Symbol sources (MODE[15]):
-//   0  host FIFOs, one per stream: soft symbols of any origin, eight to a
-//      word. The chain takes them as they come; it stands still while the
-//      FIFO is empty. The clock crossing takes a word at a time, about 5 aclk
-//      cycles: 80 Msymbol/s per stream at 50 MHz.
+//   0  DMA from DDR (hsv_dma.v, registers at 0x80): soft symbols of any
+//      origin, one byte per symbol pair, at up to a symbol per clk (both
+//      streams together). The chain stands still while none are there.
+//      (Until commit 019d70c this source was a FIFO per stream written
+//      through the registers, 80 Msymbol/s per stream.)
 //   1  a loop memory of up to 131072 channel bits, played round and round at
 //      one symbol per clk through a Gaussian channel (hsv_awgn). Both
 //      streams get the same bits with different noise. If the host makes the
@@ -16,8 +17,9 @@
 //      sees an endless signal at full rate.
 //
 // Frames out: each stream's bytes are compared with an expected frame (the
-// same one for every frame) and counted, and also written, packed into words,
-// to a ring memory of 4 KB that the host reads.
+// same one for every frame) and counted, written, packed into words, to a
+// ring memory of 4 KB that the host reads, and written by the DMA to a buffer
+// in DDR (hsv_dma.v).
 //
 // Clocks: clk, the decoder clock, and aclk, the register bus, which also is
 // the byte clock of the chain. A stream makes clk * rate / 16 bytes per
@@ -29,7 +31,6 @@
 //                     [3] clear all counters [4] slip stream 0 by a symbol [5] stream 1
 //   0x0004 STATUS R   [0] running [1] snapshot ready [3:2] frame lock [5:4] inverted
 //                     [7:6] clock-crossing FIFO overflowed since start
-//                     [9:8] host FIFO overflowed since start
 //   0x0008 MODE   RW  [2:0] rate (0..4 = 1/2 2/3 3/4 5/6 7/8) [3] C2 inverted (CCSDS at 1/2)
 //                     [4] automatic node sync [5] derandomise [6] Reed-Solomon [7] dual basis
 //                     [9:8] marker bit errors tolerated [13:12] quantiser (hsv_ber.v)
@@ -40,6 +41,7 @@
 //   0x0020 LOOP   RW  [11:0] words in the loop - 1 (32 symbols a word, bit 0 first)
 //   0x0040/44 RAW R   snapshot: symbols whose sign the noise flipped (source 1)
 //   0x0048/4C SYM R   snapshot: symbols given to the chain
+//   0x0080..0x00AC    DMA (hsv_dma.v)
 //   0x0100 + 0x40*s, stream s, all 32 bits, counting on (they wrap):
 //        +00 FRAMES frames out        +04 BAD    frames that differ from the expected one
 //        +08 FLAG   frames flagged    +0C UNDET  frames that differ and are not flagged
@@ -47,10 +49,7 @@
 //        +1C CORR   symbols corrected +20 SLIPS  symbol slips by the node sync
 //        +24 WIN    node sync windows +28 MIS    last window's mismatches in 4096 code bits
 //        +2C LOSS   frame locks lost  +30 RING   words written to the ring since start
-//        +34 FIFO   host FIFO: words waiting (room for 1024)
 //   0x1000..0x17FF    W   expected frame, 4 bytes a word, first byte in bits 7:0
-//   0x2000..0x2FFF    W   host FIFO of stream 0: any address in the window pushes a word,
-//   0x3000..0x3FFF    W   of stream 1            symbol {hard, mag} 0 in bits 3:0
 //   0x4000..0x4FFF    R   ring of stream 0: word n of the RING count is at n mod 1024;
 //                         first byte in bits 7:0; every frame starts a new word
 //   0x5000..0x5FFF    R   the same words' flags: [0] first of a frame [1] last [2] frame flagged
@@ -94,7 +93,27 @@ module hsv_rx_unit #(
     input  wire [13:0] rd_addr,
     output reg  [31:0] rd_data = 32'd0,   // three clocks after rd_addr
     output wire [1:0]  lock,          // aclk
-    output wire        running        // aclk
+    output wire        running,       // aclk
+    // DMA, AXI3 master on aclk (hsv_dma.v)
+    output wire [31:0] m_araddr,
+    output wire [3:0]  m_arlen,
+    output wire        m_arvalid,
+    input  wire        m_arready,
+    input  wire [63:0] m_rdata,
+    input  wire [1:0]  m_rresp,
+    input  wire        m_rvalid,
+    output wire        m_rready,
+    output wire [31:0] m_awaddr,
+    output wire [3:0]  m_awlen,
+    output wire        m_awvalid,
+    input  wire        m_awready,
+    output wire [63:0] m_wdata,
+    output wire        m_wlast,
+    output wire        m_wvalid,
+    input  wire        m_wready,
+    input  wire [1:0]  m_bresp,
+    input  wire        m_bvalid,
+    output wire        m_bready
 );
     // ================================================================ settings (aclk)
     reg [20:0] r_mode   = 21'h1_00F0;     // rate 1/2, auto, derandomise, RS, dual, depth 1
@@ -217,88 +236,21 @@ module hsv_rx_unit #(
         .clk(clk), .init(f_rst), .seed(r_seed), .qmode(r_mode[13:12]), .gain(r_gain), .scale(r_scale),
         .in_v(lb_v), .in_c(lb), .out_v(ch_v), .out_s(ch_s), .out_e(ch_e));
 
-    // ---------------------------------------------------------------- host FIFOs
-    // aclk: a block RAM FIFO per stream. The word at its head is copied to a
-    // register, one clock later a toggle offers it; the fast side takes it
-    // and answers with a toggle of its own.
-    wire [1:0] h_v;                    // fast side, in the clock after the stream's slot
-    wire [7:0] h_s;
-    wire [21:0] h_level;
-    reg  [1:0] h_ovf = 2'b00;
+    // ---------------------------------------------------------------- DMA
+    // (hsv_dma, below): a symbol in the clock after a slot of its stream
+    wire       dm_v;
+    wire [3:0] dm_s;
     genvar g;
-    generate
-        for (g = 0; g < 2; g = g + 1) begin : g_host
-            reg  [10:0] wp = 11'd0, rp = 11'd0;
-            wire [10:0] level = wp - rp;
-            wire        push = wr_en & (wr_addr[13:10] == 4'd2 + g);
-            reg  [2:0]  ne = 3'd0;     // not empty, and the RAM has had the time to show the head
-            reg         offer = 1'b0, req = 1'b0;
-            reg  [31:0] hd = 32'd0;
-            wire [31:0] hq;
-            (* ASYNC_REG = "true" *) reg [1:0] a_ack = 2'd0;
-            reg         ack = 1'b0;
-            hsv_sdpram #(.AW(10), .DW(32), .OREG(1), .STYLE("block")) u_ram (
-                .clk(aclk), .we(push & ~level[10]), .wa(wp[9:0]), .wd(wr_data), .ra(rp[9:0]), .rd(hq));
-            always @(posedge aclk) begin
-                a_ack <= {a_ack[0], ack};
-                offer <= 1'b0;
-                ne    <= {ne[1:0], (level != 11'd0)};
-                if (b_rst) begin
-                    wp <= 11'd0; rp <= 11'd0; req <= 1'b0; ne <= 3'd0; h_ovf[g] <= 1'b0;
-                end else begin
-                    if (push & ~level[10]) wp <= wp + 11'd1;
-                    if (push & level[10])  h_ovf[g] <= 1'b1;
-                    if (offer) req <= ~req;
-                    else if (ne[2] && a_ack[1] == req) begin
-                        hd <= hq; offer <= 1'b1; rp <= rp + 11'd1; ne <= 3'd0;
-                    end
-                end
-            end
-            assign h_level[11*g +: 11] = level;
-
-            // fast side
-            (* ASYNC_REG = "true" *) reg [1:0] f_req = 2'd0;
-            reg         nxt_v = 1'b0, ov = 1'b0;
-            reg  [31:0] nxt = 32'd0, cur = 32'd0;
-            reg  [3:0]  left = 4'd0, os = 4'd0;
-            wire        take = ~nxt_v & (f_req[1] != ack);
-            // mine: this clock is a slot of the stream; some: symbols are left in
-            // cur. Both are made a clock ahead or behind, which the other
-            // stream's slot in between allows.
-            reg         mine = 1'b0, some = 1'b0, go = 1'b0;
-            always @(posedge clk) begin
-                f_req <= {f_req[0], req};
-                ov    <= 1'b0;
-                go    <= f_run & ~f_src;
-                mine  <= (slot != g) & go;
-                some  <= (left != 4'd0);
-                if (f_rst) begin
-                    ack <= 1'b0; nxt_v <= 1'b0; left <= 4'd0;
-                end else begin
-                    if (take) begin nxt <= hd; nxt_v <= 1'b1; ack <= ~ack; end
-                    if (mine) begin
-                        if (some) begin
-                            ov <= 1'b1; os <= cur[3:0]; cur <= {4'd0, cur[31:4]}; left <= left - 4'd1;
-                        end else if (nxt_v) begin
-                            cur <= nxt; left <= 4'd8; nxt_v <= 1'b0;
-                        end
-                    end
-                end
-            end
-            assign h_v[g] = ov;
-            assign h_s[4*g +: 4] = os;
-        end
-    endgenerate
 
     // ---------------------------------------------------------------- into the chain
-    // A host symbol read in clock p, a slot of its stream, is at the chain's
+    // A DMA symbol read in clock p, a slot of its stream, is at the chain's
     // input in p + 4, a slot of the same stream again.
     reg        hm_v = 1'b0, m_v = 1'b0, m_e = 1'b0, i_v = 1'b0, i_slip = 1'b0;
     reg [3:0]  hm_s = 4'd0, m_s = 4'd0, i_s = 4'd0;
     reg [1:0]  sl_pend = 2'b00, sl = 2'b00;
     always @(posedge clk) begin
-        hm_v <= |h_v;
-        hm_s <= h_v[0] ? h_s[3:0] : h_s[7:4];
+        hm_v <= dm_v;
+        hm_s <= dm_s;
         m_v  <= f_src ? ch_v : hm_v;
         m_s  <= f_src ? ch_s : hm_s;
         m_e  <= f_src & ch_e;
@@ -357,6 +309,8 @@ module hsv_rx_unit #(
     wire [31:0] st_rd [0:1];
     wire [35:0] ring_q [0:1];
     wire [1:0]  st_lk, st_iv, st_of;
+    wire [1:0]  o_v, o_f, o_l, o_fail, o_bad;      // frames at stage 3, for the DMA
+    wire [15:0] o_b;
     generate
         for (g = 0; g < 2; g = g + 1) begin : g_out
             (* ASYNC_REG = "true" *) reg [1:0] lk = 2'd0, iv = 2'd0;
@@ -374,10 +328,12 @@ module hsv_rx_unit #(
                 .clk(aclk), .we(wr_en & (wr_addr[13:9] == 5'b00010)), .wa(wr_addr[8:0]), .wd(wr_data),
                 .ra(pos_c[10:2]), .rd(eq));
             reg [1:0]  p1 = 2'd0, p2 = 2'd0;
-            reg [7:0]  b1 = 8'd0, b2 = 8'd0;
+            reg [7:0]  b1 = 8'd0, b2 = 8'd0, b3 = 8'd0;
             reg [3:0]  f1 = 4'd0, f2 = 4'd0, f3 = 4'd0;    // {valid, first, last, fail}
             reg        ne3 = 1'b0, acc = 1'b0;
             wire       bad3 = ne3 | (acc & ~f3[2]);
+            assign o_v[g] = f3[3]; assign o_f[g] = f3[2]; assign o_l[g] = f3[1]; assign o_fail[g] = f3[0];
+            assign o_bad[g] = bad3; assign o_b[8*g +: 8] = b3;
             // ---- counters
             reg [31:0] n_fr = 0, n_bad = 0, n_flag = 0, n_und = 0, n_by = 0, n_cw = 0, n_cf = 0, n_co = 0;
             reg [31:0] n_sl = 0, n_win = 0, n_loss = 0;
@@ -390,7 +346,7 @@ module hsv_rx_unit #(
                 if (x_v[g]) pos <= pos_c + 11'd1;
                 p1 <= pos_c[1:0]; b1 <= x_b[8*g +: 8]; f1 <= {x_v[g] & ~b_rst, x_f[g], x_l[g], x_fail[g]};
                 p2 <= p1; b2 <= b1; f2 <= f1;
-                ne3 <= (eq[8*p2 +: 8] != b2); f3 <= f2;
+                ne3 <= (eq[8*p2 +: 8] != b2); f3 <= f2; b3 <= b2;
                 if (f3[3]) acc <= bad3;
                 if (s_win[2] != s_win[1]) mis <= mis_h[13*g +: 13];
                 if (b_rst) ovf_st <= 1'b0;
@@ -459,7 +415,6 @@ module hsv_rx_unit #(
                     4'd10: rq <= {19'd0, mis};
                     4'd11: rq <= n_loss;
                     4'd12: rq <= capw;
-                    4'd13: rq <= {21'd0, h_level[11*g +: 11]};
                     default: rq <= 32'd0;
                 endcase
             end
@@ -468,12 +423,26 @@ module hsv_rx_unit #(
     endgenerate
     assign lock = st_lk;
 
+    // ================================================================ DMA
+    wire [31:0] dma_rd;
+    hsv_dma u_dma (
+        .aclk(aclk), .arst_n(arst_n), .a_rst(b_rst),
+        .wr_en(w_reg & (wr_addr[9:4] == 6'd2)), .wr_addr(wr_addr[3:0]), .wr_data(wr_data),
+        .rd_addr(rd_addr[3:0]), .rd_data(dma_rd),
+        .o_v(o_v), .o_f(o_f), .o_l(o_l), .o_fail(o_fail), .o_bad(o_bad), .o_b(o_b),
+        .clk(clk), .f_rst(f_rst), .f_go(f_run & ~f_src), .slot(slot), .d_v(dm_v), .d_s(dm_s),
+        .m_araddr(m_araddr), .m_arlen(m_arlen), .m_arvalid(m_arvalid), .m_arready(m_arready),
+        .m_rdata(m_rdata), .m_rresp(m_rresp), .m_rvalid(m_rvalid), .m_rready(m_rready),
+        .m_awaddr(m_awaddr), .m_awlen(m_awlen), .m_awvalid(m_awvalid), .m_awready(m_awready),
+        .m_wdata(m_wdata), .m_wlast(m_wlast), .m_wvalid(m_wvalid), .m_wready(m_wready),
+        .m_bresp(m_bresp), .m_bvalid(m_bvalid), .m_bready(m_bready));
+
     // ================================================================ read multiplexer
     reg [31:0] gl = 32'd0, r2 = 32'd0;
     reg [13:0] a1 = 14'd0, a2 = 14'd0;
     always @(posedge aclk) begin
         case (rd_addr[9:0])
-            10'd1:   gl <= {22'd0, h_ovf, st_of, st_iv, st_lk, snap_rdy, b_run};
+            10'd1:   gl <= {24'd0, st_of, st_iv, st_lk, snap_rdy, b_run};
             10'd2:   gl <= {11'd0, r_mode};
             10'd3:   gl <= {21'd0, r_frame};
             10'd4:   gl <= {19'd0, r_thresh};
@@ -485,7 +454,7 @@ module hsv_rx_unit #(
             10'd17:  gl <= {16'd0, f_raw[47:32]};
             10'd18:  gl <= f_sym[31:0];
             10'd19:  gl <= {16'd0, f_sym[47:32]};
-            default: gl <= 32'd0;
+            default: gl <= (rd_addr[9:4] == 6'd2) ? dma_rd : 32'd0;
         endcase
         a1 <= rd_addr; a2 <= a1;
         r2 <= (a1[9:5] == 5'b00010) ? st_rd[a1[4]] : gl;       // 0x100..0x17F

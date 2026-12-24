@@ -10,6 +10,8 @@
 //   0x01000  hsv_ber       BER tester, NLANE decoder cores at clk_b
 //   0x10000  hsv_rx_unit   receive chain at clk_r (64 KB)
 // host/hs_board.py drives all three. Reads elsewhere give 0xDEADBEEF.
+// The receive chain's DMA (hsv_dma.v) reaches DDR through S_AXI_HP0 (64 bits,
+// bus clock; scripts/full_bd.tcl).
 //
 // LEDs: LD0 heartbeat of clk_b, LD1 receive chain running, LD2/LD3 its
 // frame lock, stream 0/1.
@@ -59,6 +61,12 @@ module top_hs #(
     wire [1:0]  axi_bresp, axi_rresp;
     wire        axi_awvalid, axi_awready, axi_wvalid, axi_wready, axi_bvalid, axi_bready;
     wire        axi_arvalid, axi_arready, axi_rvalid, axi_rready;
+    wire [31:0] hp_araddr, hp_awaddr;
+    wire [3:0]  hp_arlen, hp_awlen;
+    wire [63:0] hp_rdata, hp_wdata;
+    wire [1:0]  hp_rresp, hp_bresp;
+    wire        hp_arvalid, hp_arready, hp_rvalid, hp_rready, hp_rlast;
+    wire        hp_awvalid, hp_awready, hp_wvalid, hp_wready, hp_wlast, hp_bvalid, hp_bready;
 
     system_wrapper u_system (
         .DDR_addr(DDR_addr), .DDR_ba(DDR_ba), .DDR_cas_n(DDR_cas_n), .DDR_ck_n(DDR_ck_n),
@@ -73,7 +81,18 @@ module top_hs #(
         .M_AXI_wdata(axi_wdata), .M_AXI_wstrb(axi_wstrb), .M_AXI_wvalid(axi_wvalid), .M_AXI_wready(axi_wready),
         .M_AXI_bresp(axi_bresp), .M_AXI_bvalid(axi_bvalid), .M_AXI_bready(axi_bready),
         .M_AXI_araddr(axi_araddr), .M_AXI_arprot(axi_arprot), .M_AXI_arvalid(axi_arvalid), .M_AXI_arready(axi_arready),
-        .M_AXI_rdata(axi_rdata), .M_AXI_rresp(axi_rresp), .M_AXI_rvalid(axi_rvalid), .M_AXI_rready(axi_rready));
+        .M_AXI_rdata(axi_rdata), .M_AXI_rresp(axi_rresp), .M_AXI_rvalid(axi_rvalid), .M_AXI_rready(axi_rready),
+        .S_AXI_HP_araddr(hp_araddr), .S_AXI_HP_arburst(2'b01), .S_AXI_HP_arcache(4'b0011), .S_AXI_HP_arid(6'd0),
+        .S_AXI_HP_arlen(hp_arlen), .S_AXI_HP_arlock(2'b00), .S_AXI_HP_arprot(3'b000), .S_AXI_HP_arqos(4'd0),
+        .S_AXI_HP_arready(hp_arready), .S_AXI_HP_arsize(3'b011), .S_AXI_HP_arvalid(hp_arvalid),
+        .S_AXI_HP_awaddr(hp_awaddr), .S_AXI_HP_awburst(2'b01), .S_AXI_HP_awcache(4'b0011), .S_AXI_HP_awid(6'd0),
+        .S_AXI_HP_awlen(hp_awlen), .S_AXI_HP_awlock(2'b00), .S_AXI_HP_awprot(3'b000), .S_AXI_HP_awqos(4'd0),
+        .S_AXI_HP_awready(hp_awready), .S_AXI_HP_awsize(3'b011), .S_AXI_HP_awvalid(hp_awvalid),
+        .S_AXI_HP_bid(), .S_AXI_HP_bready(hp_bready), .S_AXI_HP_bresp(hp_bresp), .S_AXI_HP_bvalid(hp_bvalid),
+        .S_AXI_HP_rdata(hp_rdata), .S_AXI_HP_rid(), .S_AXI_HP_rlast(hp_rlast), .S_AXI_HP_rready(hp_rready),
+        .S_AXI_HP_rresp(hp_rresp), .S_AXI_HP_rvalid(hp_rvalid),
+        .S_AXI_HP_wdata(hp_wdata), .S_AXI_HP_wid(6'd0), .S_AXI_HP_wlast(hp_wlast), .S_AXI_HP_wready(hp_wready),
+        .S_AXI_HP_wstrb(8'hFF), .S_AXI_HP_wvalid(hp_wvalid));
 
     // ---------------------------------------------------------------- register bus
     wire        wr_en;
@@ -121,7 +140,12 @@ module top_hs #(
     hsv_rx_unit #(.L(124)) u_rxu (
         .clk(clk_r), .aclk(aclk), .arst_n(aresetn),
         .wr_en(wr_en & sel_rx), .wr_addr(wr_addr[13:0]), .wr_data(wr_data),
-        .rd_addr(rd_addr[13:0]), .rd_data(rd_rx), .lock(rx_lock), .running(rx_run));
+        .rd_addr(rd_addr[13:0]), .rd_data(rd_rx), .lock(rx_lock), .running(rx_run),
+        .m_araddr(hp_araddr), .m_arlen(hp_arlen), .m_arvalid(hp_arvalid), .m_arready(hp_arready),
+        .m_rdata(hp_rdata), .m_rresp(hp_rresp), .m_rvalid(hp_rvalid), .m_rready(hp_rready),
+        .m_awaddr(hp_awaddr), .m_awlen(hp_awlen), .m_awvalid(hp_awvalid), .m_awready(hp_awready),
+        .m_wdata(hp_wdata), .m_wlast(hp_wlast), .m_wvalid(hp_wvalid), .m_wready(hp_wready),
+        .m_bresp(hp_bresp), .m_bvalid(hp_bvalid), .m_bready(hp_bready));
 
     // ---------------------------------------------------------------- LEDs
     reg [27:0] beat = 28'd0;
