@@ -34,3 +34,34 @@ pulse width of every clock.
 | full13_r2 | 13 | 333.3 / - | 333.3 / - | 43177 | 74951 | 122 | - | does not place | 120 slices short of 13300: LUTs with carry chains fill the slices |
 | full12_r3 | 12 | 333.3 / 307 | 333.3 / - | about 40200 | about 70300 | 112.5 | 52 | no | stopped after routing at -0.257 ns, before the last optimisation pass |
 | full13_r4 | 13 | 320.8 / 303.7 (worst of both clocks) | 320.8 / - | 38298 (synth) | 73358 (synth) | 121 (synth) | 56 | no | 5-LUT comparator and one shared Reed-Solomon decoder make 13 lanes fit; -0.176 ns after routing and the second optimisation pass, critical: compare-select-add of the decoders. The run was stopped by an outside halt during the last re-route, so there are no post-route reports; figures are from synthesis and the router log |
+| full12_r5 | 12 | 300.0 / 318.4 | 300.0 / 323.9 | 34033 (64.0 %) | 68647 (64.5 %) | 111.5 (79.6 %) | 52 | **yes** | commit f8bdefd, Mult 18 / Div 3, floorplan_full.tcl; 13105 of 13300 slices; WHS 0.011, WPWS 0.417, aclk +7.1 ns; all nets routed; power 3.53 W at Vivado's default activity, junction 65.7 C; critical: lane 0 to lane 5 register (merged across lanes by synthesis), frame sync state |
+
+### Per block inside full12_r5 (post-route, util_hier.rpt)
+
+| block | LUT | FF | RAMB36 + RAMB18 | DSP |
+|---|---|---|---|---|
+| one BER lane (hsv_ber_lane, COPY 0) | 2305 | 4681 | 5 + 0 | 4 |
+| of which the decoder (hsv_core, ARCH 2) | 1622 | 3538 | 4 + 0 | 0 |
+| of which the noise generator (hsv_gauss) | 397 | 615 | 1 + 0 | 2 |
+| 12 lanes with their register block (hsv_ber) | 27938 | 57067 | 84 + 6 | 48 |
+| receive unit (hsv_rx_unit: chain, test channel, FIFOs, loop, rings) | 5136 | 10669 | 21 + 7 | 4 |
+| of which the receive chain (ccsds_rx, one shared Reed-Solomon decoder) | 3934 | 8053 | 8 + 4 | 0 |
+| AXI-Lite slave, clocks and system registers, processing-system wrapper, top | 959 | 911 | 0 | 0 |
+
+Throughput at 300 MHz: every BER lane decodes one bit per clock (its two interleaved
+streams together), 12 lanes 3.6 Gbit/s of decoded bits checked against the source.
+The receive chain takes one channel symbol per clock (the two streams alternate):
+150 Mbit/s of decoded bits at rate 1/2, 262 Mbit/s at 7/8, from the loop memory; from the
+host FIFOs at most 80 Msymbol/s per stream (bus crossing).
+
+## Delivered bitstream
+
+`D:/viterbi-ci/v2/fpga/deliver` (not in the repository), from run full12_r5:
+
+| file | SHA-256 |
+|---|---|
+| top_hs.bit | 2ba13862f3c9c6d4cb3e2753eb01bd24937da54b66184ecabc1fc972cf671388 |
+| ps7_init.tcl | d1432275c5faf952ce5a81ee41c96e9846361b8ac442e981baa8a0295e3119db |
+
+Rebuild: `powershell -File fpga/hs/scripts/run_full.ps1 -Tag <name> -Lanes 12 -Mult 18.0 -DivB 3 -DivR 3.0 -Floorplan floorplan_full.tcl`
+at commit f8bdefd. Not loaded on a board: nothing of it is measured in hardware.

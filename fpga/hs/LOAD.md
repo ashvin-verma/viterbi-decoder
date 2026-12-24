@@ -1,6 +1,6 @@
 # Loading the full build on the PYNQ-Z2
 
-`top_hs.bit` (with `ps7_init.tcl`) is not in the repository; it is in
+`top_hs.bit` (with `ps7_init.tcl`, run full12_r5: 12 BER lanes and the receive chain at 300 MHz) is not in the repository; it is in
 `D:/viterbi-ci/v2/fpga/deliver`, SHA-256 in `results/post_route.md`. **It has never
 been loaded on a board.** Everything below replaces what is in the FPGA: while
 this build is loaded, the public web demo has no decoder. With way 1 the demo
