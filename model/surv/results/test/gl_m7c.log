@@ -1,0 +1,9 @@
+netlist /root/v2synth/surv_top_m7c_r33p2/src/runs/p/41-openroad-detailedrouting/tt_um_ashvin_viterbi2.nl.v
+rate code 0 mode 3 gaps=0 | PASS bits 362/362 mismatches 0 oe=00
+rate code 0 mode random gaps=1 | PASS bits 362/362 mismatches 0 oe=00
+rate code 3 mode 6 gaps=0 | PASS bits 362/362 mismatches 0 oe=00
+rate code 4 mode 7 gaps=0 | PASS bits 362/362 mismatches 0 oe=00
+rate code 4 mode random gaps=1 | PASS bits 362/362 mismatches 0 oe=00
+ALL PASS
+tx rs=1 rate=4 stall=1 | PASS rs=1 rand=1 rate=4 stall=1: symbols 2072 vs 2072, mismatches 0
+tx rs=0 rate=0 stall=0 | PASS rs=0 rand=1 rate=0 stall=0: symbols 512 vs 512, mismatches 0
