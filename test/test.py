@@ -1981,8 +1981,7 @@ def _upsets_v2(dut):
         ("traceback digit q flipped",           in_burst,                     core.tb_q,          None),
         ("traceback address flipped",           in_burst,                     core.tb_a,          None),
         ("decoded-bit valid out of nowhere",    no_burst,                     core.out_v,         1),
-        # start-up and warm-up
-        ("first-symbol flag set again",         lambda: in_sweep(1),          core.first,         1),
+        # start-up and warm-up (the first-symbol flag: see _upsets_v2_above_mag)
         ("warm-up flags lost",                  lambda: in_sweep(1),          (core.warm, core.wrapped), 0),
         # the metric minimum
         ("minimum of the symbol before flipped", lambda: in_sweep(1),         core.delta,         None),
@@ -1993,11 +1992,46 @@ def _upsets_v2(dut):
     ]
 
 
+def _upsets_v2_above_mag(dut):
+    """Second chip: upsets after which every path metric is above MAG = 3.
+    The first-symbol flag, set again in mid-sweep, gives every state of the
+    butterflies still to come its reset value (8) for that symbol."""
+    core = dut.dut.u_core
+    in_sweep = lambda i: _val(core.sweep) and _val(core.cnt) == i
+    return [(f"first-symbol flag set again at butterfly {i}", (lambda i=i: in_sweep(i)), core.first, 1)
+            for i in (1, 9, 25)]
+
+
 @vtest(rtl_only=True)
 async def test_upset_recovery(dut):
     """RTL only: after any upset of a control register the decoder goes on by
     itself, without reset: it keeps taking symbols and decodes correctly again
     (possibly shifted) within a few traceback depths."""
+    await _upset_run(dut, _upsets_v2(dut) if V2 else _upsets_v1(dut))
+
+
+# Second chip, with 4-bit saturating metrics (PMW = 4, since c56b2a5): FAILS.
+# The core looks for the minimum metric among those of at most MAG = 3 only
+# ("the minimum is at most MAG", viterbi_core_ip.v), which holds in normal
+# operation. After this upset no metric is that small: no minimum is found,
+# delta stays at its old value (0 on a clean stream), so nothing is ever
+# subtracted, and the saturating metrics cannot wrap round either. The
+# traceback then starts from a stale address and uo_out[7:6] no longer
+# changes: on a clean stream about one decoded bit in twenty is wrong, until a
+# reset. With full-range metrics that wrap (PMW = 0, the chip before c56b2a5)
+# the same upset passed: the decoder came back by itself within 30 bits.
+@vtest(v1=False, rtl_only=True)
+async def test_upset_recovery_metrics_above_mag(dut):
+    """RTL only, second chip: after an upset that leaves every path metric
+    above MAG the decoder goes on by itself, as after any other upset. (The
+    wrong bits come one in twenty or so: the window checked is longer.)"""
+    await _upset_run(dut, _upsets_v2_above_mag(dut), gap=16 * D, win=8 * D)
+
+
+async def _upset_run(dut, upsets, gap=8 * D, win=2 * D):
+    """Upsets one after another into a stream with valid held high: `gap`
+    symbols apart, and the last `win` decoded bits before the next upset must
+    be right (possibly shifted)."""
     clock = Clock(dut.clk, 10, unit="ns")
     cocotb.start_soon(clock.start())
     dut.core_check_off.value = 1
@@ -2007,10 +2041,7 @@ async def test_upset_recovery(dut):
     # Signals read after a clock edge still show the cycle that just ended; a
     # value written here replaces what that edge clocked in. So each condition
     # describes the cycle before the upset.
-    upsets = _upsets_v2(dut) if V2 else _upsets_v1(dut)
 
-    gap = 8 * D                       # symbols between upsets
-    win = 2 * D                       # decoded bits checked just before the next upset
     rng = random.Random(7300 + K)
     N = gap * (len(upsets) + 1)
     info = [rng.randint(0, 1) for _ in range(N)]
