@@ -262,16 +262,22 @@ module hsv_rx_unit #(
             reg  [31:0] nxt = 32'd0, cur = 32'd0;
             reg  [3:0]  left = 4'd0, os = 4'd0;
             wire        take = ~nxt_v & (f_req[1] != ack);
-            wire        mine = (slot == g) & f_run & ~f_src;
+            // mine: this clock is a slot of the stream; some: symbols are left in
+            // cur. Both are made a clock ahead or behind, which the other
+            // stream's slot in between allows.
+            reg         mine = 1'b0, some = 1'b0, go = 1'b0;
             always @(posedge clk) begin
                 f_req <= {f_req[0], req};
                 ov    <= 1'b0;
+                go    <= f_run & ~f_src;
+                mine  <= (slot != g) & go;
+                some  <= (left != 4'd0);
                 if (f_rst) begin
                     ack <= 1'b0; nxt_v <= 1'b0; left <= 4'd0;
                 end else begin
                     if (take) begin nxt <= hd; nxt_v <= 1'b1; ack <= ~ack; end
                     if (mine) begin
-                        if (left != 4'd0) begin
+                        if (some) begin
                             ov <= 1'b1; os <= cur[3:0]; cur <= {4'd0, cur[31:4]}; left <= left - 4'd1;
                         end else if (nxt_v) begin
                             cur <= nxt; left <= 4'd8; nxt_v <= 1'b0;
