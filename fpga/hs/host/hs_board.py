@@ -3,7 +3,7 @@
 and the CCSDS receive chain.
 
   hs_board.py [bus] info
-  hs_board.py [bus] ber  --rate 1/2 --ebn0 3,4,5 [--seconds 10] [--errors 1000] [--qmode 15|8|hard]
+  hs_board.py [bus] ber  --rate 1/2 --ebn0 3,4,5 [--seconds 10] [--errors 1000] [--qmode 15|8|hard] [--lanes 4]
   hs_board.py [bus] fer  --rate 1/2 --ebn0 2.0,2.2 [--depth 5] [--seconds 10]
   hs_board.py [bus] decode --rate 1/2 [--ebn0 4] [--depth 1] [--frames 20]
 
@@ -325,7 +325,9 @@ def main():
     ap.add_argument("--ebn0", default="4")
     ap.add_argument("--seconds", type=float, default=10.0)
     ap.add_argument("--errors", type=int, default=0)
-    ap.add_argument("--lanes", type=int, default=0, help="ber: run only so many lanes")
+    ap.add_argument("--lanes", type=int, default=4,
+                    help="ber: lanes that run, 0 = all (default 4: all 13 at full activity are estimated\n"
+                         "at 7.6 W, over the junction limit without a heat sink; results/post_route.md)")
     ap.add_argument("--qmode", default="15", choices=QMODE)
     ap.add_argument("--depth", type=int, default=1)
     ap.add_argument("--frames", type=int, default=20)
@@ -343,7 +345,7 @@ def command(a, b):
         for k, v in b.info().items():
             print(f"{k:18s} {v}")
     elif a.cmd == "ber":
-        b.ber_lanes(a.lanes or b.lanes)
+        b.ber_lanes(min(a.lanes, b.lanes) if a.lanes > 0 else b.lanes)
         print("Eb/N0     bits      errors   BER        channel    theory     union bound")
         for e in points:
             p = b.ber_point(rate, e, QMODE[a.qmode], a.seconds, a.errors)

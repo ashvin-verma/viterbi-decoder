@@ -1,15 +1,22 @@
 # Loading the full build on the PYNQ-Z2
 
-`top_hs.bit` (with `ps7_init.tcl`, run full12_r5: 12 BER lanes and the receive chain at 300 MHz) is not in the repository; it is in
+`top_hs.bit` (with `ps7_init.tcl`, run full13_r6: 13 BER lanes and the receive chain at 300 MHz;
+`top_hs_12lane.bit` is the 12-lane build, with more timing slack, to try if the 13-lane one
+misbehaves) is not in the repository; it is in
 `D:/viterbi-ci/v2/fpga/deliver`, SHA-256 in `results/post_route.md`. **It has never
 been loaded on a board.** Everything below replaces what is in the FPGA: while
 this build is loaded, the public web demo has no decoder. With way 1 the demo
 gets "board is reserved" answers meanwhile and comes back by itself.
 
 The FPGA draws far more power with this build than with the demo (estimate in
-`results/post_route.md`): use the 12 V supply, not USB power, and look at the
-chip's temperature during the first long run (`xadcps` under
-`/sys/bus/iio/devices/iio:device0`, `in_temp0_raw` etc.).
+`results/post_route.md`): with all 13 lanes running at the activity measured in
+simulation, Vivado estimates 7.6 W and a junction temperature of 113 C at 25 C
+ambient, no heat sink and 250 LFM of air flow; the part is rated for 85 C. Each
+running lane adds about 0.33 W, so without a heat sink keep to about 5 lanes
+(`ber` runs 4 unless given `--lanes`; a lane that is off is held in reset). Use
+the 12 V supply, not USB power, and look at the chip's temperature during the
+first long run (`xadcps` under `/sys/bus/iio/devices/iio:device0`,
+`in_temp0_raw` etc.); stop at 80 C. Run all lanes only with a heat sink and a fan.
 
 ## 1. From the PC, through the board's agent (nothing on the board is restarted)
 
@@ -28,7 +35,7 @@ chip's temperature during the first long run (`xadcps` under
 
 3. Measure:
 
-       python hs_board.py --agent http://<board>:8800 ber --rate 1/2 --ebn0 3,4,5 --seconds 10
+       python hs_board.py --agent http://<board>:8800 ber --rate 1/2 --ebn0 3,4,5 --seconds 10 --lanes 4
        python hs_board.py --agent http://<board>:8800 fer --rate 1/2 --ebn0 2.0,2.2,2.4 --depth 5 --seconds 30
        python hs_board.py --agent http://<board>:8800 decode --rate 3/4 --ebn0 5 --frames 20
 
