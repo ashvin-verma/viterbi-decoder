@@ -82,13 +82,14 @@ Earlier, before the 4-bit metrics (0e0bc5c / 6163585):
 
 m5 = seven enable drivers of drive 2 a row; the others have five of drive 3 (0.4k um2 less at 33 rows).
 
-Why 24 rows shows only +3.3 ns while 30 and 33 rows show +9 and +10: its worst path is not in the survivor memory. It is the metric path,
-from the base address of the metric memory (g_txmem.u_par.base) through the word selects, the metric read and the compare-select to the
-metric register pm1_q: 58.6 ns of the 60. In that layout it passes ten small repair buffers (clkbuf_1, 10.7 ns together),
-six of them in a row on one long net. The same path in the other layouts: CI's 24-row clamp build +6.6 ns (old survivor memory), 30 rows +9.0, 33 rows
-+10.7; its pm0_q half in my 24-row layout +8.4. The survivor paths of the 24-row layout have 10.6 ns (latch enable) and 14.6 ns (latch data).
-(A second 24-row layout, placement density 72 %, is running.)
-So the spread is the placement of the metric path, which this branch does not change; read setup as "closes 60 ns" for every row count.
+Why 24 rows shows only +3.3 ns while 30 and 33 rows show +9 and +10 (settled from the paths): the worst path is not in the survivor
+memory. It is the metric path, from the base address of the metric memory (g_txmem.u_par.base) through the word selects, the metric read
+and the compare-select to the metric register pm1_q: 58.6 ns of the 60. Its cells sit farther apart at 24 rows: ten small repair buffers
+on long nets, 10.7 ns together, against 6 (6.9 ns) at 33 rows and 3 (4.1 ns) at 30. A second 24-row layout (placement density 72 % instead
+of 70 %, nothing else changed) gives the same picture: 146,714 um2, setup +5.0 ns, same path, again ten buffers and 10.7 ns. The same path
+in CI's 24-row build with the old survivor memory has +6.6 ns. Paths in the survivor memory have at least 10.1 ns in the first 24-row
+layout (traceback to the decoded bit) and 13.6 ns in the second. So 24 rows closes 60 ns with 3 to 5 ns to spare; the shortfall against 30 and 33 rows is where the placer puts the
+metric logic when the survivor array is smaller, which this branch does not change.
 
 Synthesised area per configuration (v2/synth.sh, top level tt_um_ashvin_viterbi2, sources of f9edb76, um2; equal circuits repeat to
 about +-1k). Synthesis alone hides the gain: it does not see the repair buffers, 707 before and about 240 now.
@@ -244,8 +245,8 @@ C = 16 (INIT of the core) loses nothing measurable against infinity: the error c
    the local LibreLane is 3.0.0.dev52 against 3.0.14 in CI (on the old sources both give the same placement and buffers).
 2. One placement seed per configuration. The data columns sit near the 3 ns edge limit at 33 rows: none over it in three layouts, three
    columns at 3.15 ns in a fourth (the tree before the 4-bit metrics).
-   Setup slack differs by several ns from layout to layout (+3.3, +9.0 and +10.0 ns for 24, 30 and 33 rows): the limiting path is mostly the
-   metric-memory read into the compare-select, whose cells land differently each time. Read it as "closes 60 ns", not as a gain of 6 ns.
+   Setup slack differs by several ns from layout to layout (+3.3, +9.0 and +10.0 ns for 24, 30 and 33 rows): the limiting path is the
+   metric path, whose cells land differently each time (see (b)). Read it as "closes 60 ns", not as a gain of 6 ns.
 3. The timer cannot see that a mux latch has settled before its enable falls. The constraints check that data and enable arrive within the
    half cycle (margins at 60 ns, 33 rows: 14.2 ns data, 10.0 ns enable); the latch's own delay, 2 to 3 ns with its load, comes out of that
    by argument. No SPICE run. mux2_4 as a latch (50 of them) has the schematic of mux2_2 with the output stage doubled, but unlike mux2_2 it
@@ -256,7 +257,8 @@ C = 16 (INIT of the core) loses nothing measurable against infinity: the error c
 5. BER assumes the best quantiser step for each rate and a perfectly known puncture phase; one fixed step for all rates was not measured.
 6. The BER figures are for full-range metrics. The 4-bit saturation was not simulated here; its own study found no differing bit.
 7. The cocotb suite of asic-v2-test was not run on this branch (it needs the changes listed under (a)).
-8. Sky130: mux2_1 as a latch (VITERBI_SKY130_MUXLATCH) is unproven in silicon and off by default.
+8. Sky130: mux2_1 as a latch (VITERBI_SKY130_MUXLATCH) is unproven in silicon and off by default. The Sky130 layouts are local runs of
+   CI's configuration that were not calibrated against CI at sign-off, and its branch (config.json, info.yaml) was not changed.
 
 ## Log
 - 10:32 Took over at 2b808c9. Pending RTL (rows in pieces) and BER script changes reviewed and committed.
