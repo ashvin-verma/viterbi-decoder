@@ -108,7 +108,14 @@ Sky130 3x2 at 20 ns (CI's Sky130 configuration run locally the same way, through
 |---|---|---|---|---|---|---|---|
 | asic-v2-inplace, 24 rows D=30 (CI run exp-v2-sky-clamp) | 20 | 58,577 | 68,297 | 61.6 % | +1.35 ns | 578 | 829 |
 | 33 rows, D=39, f9edb76 | 20 | 69,086 | 74,730 | 67.4 % | +2.8 ns | 2,319 | 191 |
-| **33 rows, D=39, 0539a49 (Sky130 drivers stronger)** | 20 | (not finished) | | | | | |
+| **33 rows, D=39, 0539a49 (Sky130 drivers stronger)** | 20 | 70,922 | 75,674 | 68.3 % | +2.7 ns | 114 | 197 |
+
+On Sky130 the drivers sized for GF180 were too weak for its 0.75 ns edge limit (f9edb76: 1,803 pins behind the buf_2 read-select
+pieces, 175 behind the and2_1 write gates). 0539a49 maps drive 3 to buf_4 and makes the gates and2_2 (write) and and2_4 (read):
+114 pins left (CI's 24-row build: 578), for 0.9k um2. What is left: three of the packed-data nets into the staging latches (34 pins; each
+feeds the same bit of 11 groups), two row write gates
+(14 pins, 0.85 ns at most) and logic outside the decoder's memories. Sky130 has its own branch and config.json; the same two config lines
+apply there. Unlike GF180, this local Sky130 flow was not compared with CI on old sources at sign-off (only up to global routing).
 
 ### What each rate loses at that depth
 
