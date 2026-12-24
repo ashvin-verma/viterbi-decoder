@@ -5,8 +5,9 @@ REPORT_c_ber.md, top_area.log (every layout), synth_area.log and the test logs.
 
 ## (a) RTL to merge
 
-Branch asic-v2-surv at 0539a49 (worktree D:/viterbi-ci/wt-v2-surv; 0539a49 changes only the Sky130 cells of vit_tech.v over f9edb76). It contains asic-v2-inplace at c56b2a5 (60 ns clock, 4-bit saturating
-metrics), so merging it back is a fast-forward as long as that has not moved.
+Branch asic-v2-surv (worktree D:/viterbi-ci/wt-v2-surv, pushed to origin). The RTL is final at 0539a49, which changes only the Sky130
+cells of vit_tech.v over f9edb76; later commits add only model/surv/REPORT.md and model/surv/results. It contains asic-v2-inplace at
+c56b2a5 (60 ns clock, 4-bit saturating metrics), so merging it back is a fast-forward as long as that has not moved.
 
 New modules
 - src/surv_array.v: ROWS x W latch rows, one row written per symbol, one whole row read per clock. FPGA/default build: a memory
@@ -44,7 +45,8 @@ Regression of f9edb76 (v2/regress.sh on an export of the commit, then test/surv;
 | test/ip/run_tx.sh | 4 of 4 | ALL PASS |
 | test/ip/run_tx.sh VITERBI_GF180 | 4 of 4 | ALL PASS |
 | test/ip/run_tx.sh VITERBI_LATCH | 4 of 4 | ALL PASS |
-| test/surv/run.sh cells | 2 so far, 0 failed | unfinished |
+| test/surv/run.sh cells | 9 of 9 | ALL PASS |
+| test/surv/run.sh smoke | 13 of 13 | ALL PASS |
 
 Gate level: the routed 33-row netlist of f9edb76 with the PDK's cell models (functional, unit delay): 5 receive cases (rate codes 0, 3, 4;
 noise and random input; with and without gaps) and 2 transmit cases, all pass (test/gl_m7c.log). The same on the tree before the 4-bit
@@ -181,6 +183,9 @@ What was changed
 3. A row has one write gate and one read gate, each with local drivers next to its bits (5 x buf_3 and 4 x buf_3). The write pulse has one load
    per row, from a drive-4 output.
 4. One driver per digit line and per word select of the metric memory.
+5. Sky130 (0539a49): the same structure with buf_4 for drive 3 and and2_2 / and2_4 gates, for its 0.75 ns edge limit. Sky130 3x2 at
+   20 ns, 33 rows: 114 pins over the limit against 578 in CI's 24-row build, none on the read selects or the row data columns;
+   34 pins remain on three packed-data nets into the staging latches and 14 on two row write gates (see (b)).
 Slew repair stays off (DESIGN_REPAIR_MAX_SLEW_PCT 0, as in asic-v2-inplace): nothing here relies on it.
 
 Measured at sign-off, 60 ns, max_ss_125C_3v00
@@ -299,3 +304,7 @@ C = 16 (INIT of the core) loses nothing measurable against infinity: the error c
   Sky130 cells strengthened (drive 3 = buf_4, u_en and2_2, read gate and2_4): 0539a49; run_cells 11 of 11 pass, lint clean; layout running.
 - 24-row setup question settled from the paths (see (b)): the metric path, placement, not the survivor memory.
 - Branch pushed to origin asic-v2-surv on the coordinator's instruction; from here commits carry the Claude Opus 5.5 lines.
+- Sky130 3x2 of 0539a49 at 20 ns through sign-off: 75,674 um2, 68.3 %, setup +2.68 ns, 114 pins over the edge limit, DRC 0, antenna 0.
+- Second 24-row GF180 layout (density 72 %): 146,714 um2, 65.6 %, setup +5.04 ns, same metric path as the first, ten repair buffers.
+- Regression of f9edb76 complete for test/ip: run.sh 84, run_top 11, run_bist 3, run_cells 11, run_tx 4 + 4 + 4, all pass;
+  test/surv cells 9 and smoke 13 pass. Nothing of mine is running now.
