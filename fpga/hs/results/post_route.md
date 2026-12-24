@@ -36,6 +36,7 @@ pulse width of every clock.
 | full13_r4 | 13 | 320.8 / 303.7 (worst of both clocks) | 320.8 / - | 38298 (synth) | 73358 (synth) | 121 (synth) | 56 | no | 5-LUT comparator and one shared Reed-Solomon decoder make 13 lanes fit; -0.176 ns after routing and the second optimisation pass, critical: compare-select-add of the decoders. The run was stopped by an outside halt during the last re-route, so there are no post-route reports; figures are from synthesis and the router log |
 | full12_r5 | 12 | 300.0 / 318.4 | 300.0 / 323.9 | 34033 (64.0 %) | 68647 (64.5 %) | 111.5 (79.6 %) | 52 | **yes** | commit f8bdefd, Mult 18 / Div 3, floorplan_full.tcl; 13105 of 13300 slices; WHS 0.011, WPWS 0.417, aclk +7.1 ns; all nets routed; power 3.53 W at Vivado's default activity, junction 65.7 C; critical: lane 0 to lane 5 register (merged across lanes by synthesis), frame sync state |
 | full13_r6 | 13 | 300.0 / 307.1 | 300.0 / 314.8 | 36383 (68.4 %) | 73380 (69.0 %) | 121 (86.4 %) | 56 | **yes** | same RTL as full12_r5 (build id ff39e394), Mult 18 / Div 3, floorplan_full.tcl; 13228 of 13300 slices; WHS 0.016, WPWS 0.417, aclk +3.9 ns; all nets routed; power 3.68 W at Vivado's default activity, junction 67.4 C; critical: noise generator table address (clk_b), compare-select-add of the receive decoder (clk_r) |
+| dma12_r1 | 12 | 300.0 / 315.1 | 300.0 / 316.1 | 34890 (65.6 %) | 69356 (65.2 %) | 110.5 (78.9 %) | 52 | **yes** | with the receive chain's DMA (rtl/hsv_dma.v, S_AXI_HP0) instead of the register FIFOs; commit cc56f21 (RTL of 759f785), Mult 18 / Div 3, floorplan_full.tcl, block design bd_hp; 13138 of 13300 slices; WHS 0.011, WPWS 0.417, aclk +4.5 ns; all nets routed; power 3.51 W at Vivado's default activity, junction 65.5 C; critical: compare-select-add (clk_b), frame sync shift register (clk_r) |
 
 ### Per block inside full12_r5 (post-route, util_hier.rpt; in full13_r6 a lane and the receive unit differ by less than 10 LUTs)
 
@@ -57,6 +58,52 @@ The receive chain takes one channel symbol per clock (the two streams alternate)
 150 Mbit/s of decoded bits at rate 1/2, 262 Mbit/s at 7/8, from the loop memory; from the
 host FIFOs at most 80 Msymbol/s per stream (bus crossing).
 
+## DMA of the receive chain (dma12_r1)
+
+rtl/hsv_dma.v: an AXI3 master of its own on S_AXI_HP0, 64 bits, on the 50 MHz bus clock,
+in place of the receive unit's register FIFOs (80 Msymbol/s per stream through AXI-Lite).
+The Xilinx AXI DMA was not used: in simple mode with both directions it is about 1500 LUTs
+and 2500 registers before the interconnect for its control port and the stream converters
+for two output streams, and slices are what the device runs out of.
+
+| | LUT | FF | block RAM | note |
+|---|---|---|---|---|
+| hsv_dma | 892 (88 as distributed RAM) | 962 | 1 RAMB36 | of which the FIFO into clk_r 137 LUT, 167 FF, the RAMB36 |
+| receive unit without it, against full12_r5 | -146 | -260 | -2 RAMB36 | register FIFOs removed |
+| whole design, dma12_r1 against full12_r5 | +857 | +709 | -1 tile | 33 slices more in use (13138 against 13105) |
+
+Bandwidth. The chain takes one 4-bit symbol per clk_r (its two streams alternate; at rate
+1/2 that keeps the decoder busy every other clock, at 7/8 seven clocks in eight). Packed
+one byte per symbol pair, 16 symbols to a 64-bit word:
+
+| | needed, clk_r = 300 MHz | S_AXI_HP0, 64 bits at 50 MHz (400 MB/s each way) |
+|---|---|---|
+| symbols in | 300 Msymbol/s = 150 MB/s = 18.75 M words/s | 37.5 % of the read side |
+| frames out | at most 2 x 16.4 MB/s decoded at rate 7/8, 2 x 14.6 MB/s as records (223 data bytes per 259 sent, 8 bytes of status per frame) | 7.3 % of the write side |
+
+Together about 180 MB/s of the PYNQ-Z2's DDR3 (16 bits at 525 MHz, 2.1 GB/s peak). The FIFO
+into clk_r (511 words, 27 us of symbols at 300 MHz) has room for 30 requests of 16 words in
+flight; the port takes 8.
+
+Checked in simulation (sim/test_hs_top.py, run_top.sh; clk_r 350 MHz there, 175 MB/s), with
+an AXI3 memory model in place of the port and the DDR (tb_hs_top.v: 8 requests in flight
+each way, read latency 12 clocks, random pauses on a quarter of all handshake clocks, checks
+of burst type, size, 4 KB boundaries, WLAST and strobes):
+- test_rx_dma: two noisy streams, stream 1 inverted and one symbol late, interleaving depth
+  2 (records of 57 words, 4 to 5 bursts each), buffers not aligned to 128 bytes: the frames
+  in memory are the frames sent (5 of 5 and 4 of 5; the chain needs the first one of stream
+  1 to find its symbol alignment), numbered 0.., none flagged; 85984 symbols reached the
+  chain in 85984 clocks (no clock without one); 337 reads, 39 writes, up to 8 reads in
+  flight, no protocol fault.
+- test_rx_dma_buffer_full: buffers of 2 records and a bit stop with the flag set and the
+  two records whole; started again into new buffers, all 4 frames.
+- test_commands: `hs_board.py decode` through the DMA, 6 of 6 frames on each stream.
+- the other four tests of the full top as before (identity and clocks, BER lane against the
+  C++ model, loop source against the Python noise model, wrong expectation and slip).
+
+Not checked: the processing system's real port and DDR (latency, the AFI's own limits),
+PYNQ's allocator and cache flushes (hs_board.PynqMem), anything on hardware.
+
 ## Power of full13_r6 (scripts/full_power.tcl, 25 C ambient, 250 LFM, no heat sink)
 
 | activity | total W | dynamic W | junction C |
@@ -64,7 +111,8 @@ host FIFOs at most 80 Msymbol/s per stream (bus crossing).
 | Vivado default (12.5 toggles per 100 clocks) | 3.68 | 3.43 | 67.4 |
 | registers, DSP and block RAM of u_ber and u_rxu at 37.6 toggles per 100 clocks (RTL, BER lane at 4 dB) | 7.60 | 6.78 | 112.6 |
 
-The second is over the 85 C limit of the part. Per running lane 0.334 W (decoder 0.24 W,
+For dma12_r1 the same two estimates give 3.51 W / 65.5 C and 6.97 W / 105.4 C (the DMA
+0.03 W of it). The second is over the 85 C limit of the part. Per running lane 0.334 W (decoder 0.24 W,
 noise generator 0.05 W); lanes held in reset by the LANES register draw little besides
 their clock. Without a heat sink about 5 running lanes stay below 85 C on this estimate;
 host/hs_board.py runs 4 by default. Vivado warns that the uniform activity also toggles
@@ -78,8 +126,11 @@ reset nets, so the estimate is on the high side; it is not measured.
 |---|---|---|
 | top_hs.bit | full13_r6: 13 lanes, both fast clocks 300 MHz | 2c6c934da924e046ada1661071d8f8d48bb1b65eafea699f8c8edf657b126427 |
 | top_hs_12lane.bit | full12_r5: 12 lanes, 300 MHz, more slack (+0.192 ns against +0.077) | 2ba13862f3c9c6d4cb3e2753eb01bd24937da54b66184ecabc1fc972cf671388 |
-| ps7_init.tcl | processing system set-up for JTAG loading, both builds | d1432275c5faf952ce5a81ee41c96e9846361b8ac442e981baa8a0295e3119db |
+| top_hs_dma.bit | dma12_r1: 12 lanes, receive chain fed by DMA, 300 MHz | 173d71e0f5e7cb1589cf9e241e02599704ac3aeaed7a40817e4180f1d1f42eba |
+| ps7_init.tcl | processing system set-up for JTAG loading, all three builds (the one with S_AXI_HP0 makes the same file) | d1432275c5faf952ce5a81ee41c96e9846361b8ac442e981baa8a0295e3119db |
 
 Rebuild: `powershell -File fpga/hs/scripts/run_full.ps1 -Tag <name> -Lanes 13 -Mult 18.0 -DivB 3 -DivR 3.0 -Floorplan floorplan_full.tcl`
-(`-Lanes 12` for the other) at commit f8bdefd or later with the same rtl/. Neither has been
-loaded on a board: nothing of them is measured in hardware.
+(`-Lanes 12` for the other) at a commit from f8bdefd to 019d70c (their run_full.ps1 takes the
+block design without HP0, D:/viterbi-ci/v2/fpga/bd); top_hs_dma.bit: `-Lanes 12` at commit
+759f785 or later (block design D:/viterbi-ci/v2/fpga/bd_hp). None has been loaded on a board: nothing of
+them is measured in hardware.
