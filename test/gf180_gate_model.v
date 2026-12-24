@@ -29,8 +29,9 @@ module gf180mcu_fd_sc_mcu7t5v0__mux2_2 (input wire I0, input wire I1, input wire
   assign #0.01 Z = (I0 & I1) | (~S & I0) | (S & I1);
 endmodule
 
+// The same cell at drive 4 (vit_word's STRONG bits): the same loop, the same delay.
 module gf180mcu_fd_sc_mcu7t5v0__mux2_4 (input wire I0, input wire I1, input wire S, output wire Z);
-  assign Z = (I0 & I1) | (~S & I0) | (S & I1);
+  assign #0.01 Z = (I0 & I1) | (~S & I0) | (S & I1);
 endmodule
 
 module gf180mcu_fd_sc_mcu7t5v0__buf_1 (input wire I, output wire Z);

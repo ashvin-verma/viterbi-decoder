@@ -44,7 +44,8 @@ PROJECT_SOURCES = project_v2.v \
 	vit_tech.v \
 	pm_mem.v \
 	acs_bfly.v \
-	surv_mem.v \
+	surv_array.v \
+	surv_unit.v \
 	vit_depunc.v \
 	vit_bist.v \
 	rs_par_mem.v \

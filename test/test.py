@@ -21,7 +21,7 @@ V2 = TOP == "v2"
 
 # ===========================================================================
 # Design parameters. First chip: TB_K=3, 5 or 7 rebuilds the decoder (see the
-# Makefile). The second chip is tested as it is built: K=7, Q=4.
+# Makefile). The second chip is tested as it is built: K=7, ROWS=33, PACK=2.
 # ===========================================================================
 K = 7 if V2 else int(os.environ.get("TB_K", "7"))
 M = K - 1
@@ -33,8 +33,8 @@ _K_DEFAULTS = {
 }
 _kd = _K_DEFAULTS.get(K, {})
 if V2:
-    V2_Q = 4
-    D = (V2_Q + 1) * M          # decision depth: Q*M survivor rows + M (viterbi_core_ip.v)
+    V2_ROWS = 33                # survivor rows read by a traceback (project_v2.v ROWS)
+    D = V2_ROWS + M             # decision depth 39: ROWS + K - 1 (project_v2.v DEPTH)
 else:
     D = int(os.environ.get("TB_D", str(_kd.get("D", 5 * (K - 1)))))
 G0_OCT = _kd.get("G0", int(os.environ.get("TB_G0", "0"), 8))
@@ -55,7 +55,7 @@ CELLS_BUILD = os.environ.get("CELLS", "") != "" or os.environ.get("ICG", "") == 
 SYM_CLOCKS = (S // 2 + 2) if V2 else (max(S, D - M) + 4)
 # Clocks from the edge that takes a symbol to the edge that shows its decoded
 # bit (second chip: the next symbol's ready, then one clock per survivor row).
-BIT_CLOCKS = (SYM_CLOCKS + V2_Q * M) if V2 else None
+BIT_CLOCKS = (SYM_CLOCKS + V2_ROWS) if V2 else None
 
 
 def vtest(gl=False, v1=True, v2=True, rtl_only=False, **kw):
@@ -1742,8 +1742,8 @@ async def test_tx_pulse_mode1_leftovers(dut):
 #
 # Second chip: rewritten for its timing. A symbol takes 34 clocks from the
 # first one on (no longer period while the survivor rows fill), and its bit is
-# on the pins 34 + 24 clocks after the edge that took it: the traceback is
-# loaded in COMMIT and reads the 24 rows during the next sweep.
+# on the pins 34 + 33 clocks after the edge that took it: the traceback is
+# loaded in COMMIT and reads the 33 rows during the next sweep.
 
 def _sym_period():
     """Clocks per symbol with valid held, after warm-up (see SYM_CLOCKS)."""
@@ -1792,6 +1792,10 @@ async def test_full_speed_overlap(dut):
     assert errors == 0, f"{errors}/{N} bit errors at full speed"
     assert all(b == 0 for b in decoded[N:]), "tail bits not zero"
 
+    if V2 and not GL_TEST:
+        # the depth these numbers are for is the design's (project_v2.v)
+        depth = int(dut.dut.DEPTH.value)
+        assert depth == D, f"project_v2.v DEPTH = {depth}, the tests assume {D}"
     period = _sym_period()
     gaps = [b - a for a, b in zip(accepts, accepts[1:])]
     bit_gaps = [b - a for a, b in zip(bits, bits[1:])]
@@ -1861,8 +1865,9 @@ async def test_core_overlap_checks(dut):
 #
 # Second chip: rewritten for the registers of viterbi_core_ip. Its control is
 # one flop per phase (SWEEP, DRAIN, COMMIT) that the phase before sets, a
-# butterfly count, the row digits {q, p} for writing and for the traceback,
-# and the warm-up flags. Its comments promise that a phase upset runs out and
+# butterfly count, the rotation counter p, the survivor unit's row counters
+# for writing and for the traceback, its counters for the packed rows, and the
+# warm-up flags. Its comments promise that a phase upset runs out and
 # that a digit off its range is left at the next step; this test holds it to
 # that, and to the metrics finding the right path again after any of it.
 
@@ -1884,6 +1889,7 @@ async def _upset_stream(dut, symbols, decoded, st):
         stall_max = 6 * (S + D + 20)
     _set_rx_sym(dut, symbols[0])
     _set_rx_sym_valid(dut, 1)
+    valid = 1                         # as driven in the cycle that just ended
     while i < len(symbols):
         await RisingEdge(dut.clk)
         if _get_dec_bit_valid(dut):
@@ -1893,16 +1899,20 @@ async def _upset_stream(dut, symbols, decoded, st):
             quiet += 1
             assert quiet < quiet_max, \
                 f"decoder stopped giving bits after {len(decoded)} (last upset: {st['what']})"
-        if _get_rx_sym_ready(dut):
+        if valid and _get_rx_sym_ready(dut):
             i += 1
             stall = 0
             st["sent"] = i
             if i < len(symbols):
                 _set_rx_sym(dut, symbols[i])
-        else:
+        elif valid:
             stall += 1
             assert stall < stall_max, \
                 f"decoder stopped taking symbols after {i} (last upset: {st['what']})"
+        # st["pause"]: valid low, the core idles (see _upset_run)
+        if valid != (not st.get("pause")):
+            valid = int(not st.get("pause"))
+            _set_rx_sym_valid(dut, valid)
     _set_rx_sym_valid(dut, 0)
     for _ in range(2 * (S + D + 20)):
         await RisingEdge(dut.clk)
@@ -1955,8 +1965,14 @@ def _upsets_v2(dut):
     val = _val
     half = S // 2                      # butterflies in a sweep
     in_sweep = lambda i: val(core.sweep) and val(core.cnt) == i
-    in_burst = lambda: val(core.tb_busy) and not val(core.tb_end) and not val(core.commit)
-    no_burst = lambda: not val(core.tb_busy) and not val(core.commit) and not val(core.drain)
+    surv = core.u_surv
+    pack = surv.g_pack
+    # With valid held high a traceback burst runs in every cycle but COMMIT
+    # (33 rows read in a 34-clock symbol), so these two wait for the core to
+    # idle: valid is held low from the symbol count of the upset until it is in.
+    IDLE = True
+    in_burst = lambda: val(surv.tb_busy) and not val(surv.tb_end) and not val(core.commit)
+    no_burst = lambda: not val(surv.tb_busy) and not val(core.commit) and not val(core.drain)
     return [
         # the phases
         ("sweep phase lost mid-sweep",          lambda: in_sweep(half // 2),  core.sweep,         0),
@@ -1970,25 +1986,29 @@ def _upsets_v2(dut):
         # the counters
         ("butterfly count flipped",             lambda: in_sweep(1),          core.cnt,           2 ^ (half // 2)),
         ("butterfly count set outside a sweep", lambda: val(core.commit),     core.cnt,           half - 3),
-        ("row digit p off its range",           lambda: in_sweep(4),          core.p,             7),
-        ("row digit p moved",                   lambda: in_sweep(4) and val(core.p) < 3,
+        ("rotation counter p off its range",    lambda: in_sweep(4),          core.p,             7),
+        ("rotation counter p moved",            lambda: in_sweep(4) and val(core.p) < 3,
                                                                               core.p,             4),
-        ("row digit q flipped",                 lambda: in_sweep(4),          core.q,             None),
+        ("survivor row counter flipped",        lambda: in_sweep(4),          surv.g_bin.r,       None),
+        ("survivor row counter off its range",  lambda: in_sweep(4),          surv.g_bin.r,       45),
+        # the packed row: butterflies of a group, groups of a row
+        ("group-of-three counter off its range", lambda: in_sweep(7),         pack.c3,            3),
+        ("packed group counter flipped",        lambda: in_sweep(10),         pack.gcnt,          None),
         # the traceback
-        ("traceback dropped mid-burst",         in_burst,                     core.tb_busy,       0),
-        ("traceback out of nowhere",            no_burst,                     core.tb_busy,       1),
-        ("traceback digit p off its range",     in_burst,                     core.tb_p,          7),
-        ("traceback digit q flipped",           in_burst,                     core.tb_q,          None),
-        ("traceback address flipped",           in_burst,                     core.tb_a,          None),
-        ("decoded-bit valid out of nowhere",    no_burst,                     core.out_v,         1),
+        ("traceback dropped mid-burst",         in_burst,                     surv.tb_busy,       0),
+        ("traceback out of nowhere",            no_burst,                     surv.tb_busy,       1, IDLE),
+        ("traceback rotation off its range",    in_burst,                     surv.tb_p,          7),
+        ("traceback row flipped",               in_burst,                     surv.g_bin.tb_r,    None),
+        ("traceback address flipped",           in_burst,                     surv.tb_a,          None),
+        ("decoded-bit valid out of nowhere",    no_burst,                     surv.g_single.out_v, 1, IDLE),
         # start-up and warm-up (the first-symbol flag: see _upsets_v2_above_mag)
-        ("warm-up flags lost",                  lambda: in_sweep(1),          (core.warm, core.wrapped), 0),
+        ("warm-up flags lost",                  lambda: in_sweep(1),          (surv.warm, surv.wrapped), 0),
         # the metric minimum
         ("minimum of the symbol before flipped", lambda: in_sweep(1),         core.delta,         None),
         ("best-metric flag lost at the end of a sweep", lambda: in_sweep(half - 1), core.best_v,  0),
         # write enables (flops in this build: one more word, or row, written)
         ("metric write out of nowhere",         lambda: val(core.commit),     core.u_pm.u_pe.a,   1),
-        ("survivor row written mid-sweep",      lambda: in_sweep(half // 2),  core.u_surv.u_p.a,  1),
+        ("survivor row written mid-sweep",      lambda: in_sweep(half // 2),  surv.u_rows.wr_q,   1),
     ]
 
 
@@ -2010,28 +2030,28 @@ async def test_upset_recovery(dut):
     await _upset_run(dut, _upsets_v2(dut) if V2 else _upsets_v1(dut))
 
 
-# Second chip, with 4-bit saturating metrics (PMW = 4, since c56b2a5): FAILS.
-# The core looks for the minimum metric among those of at most MAG = 3 only
-# ("the minimum is at most MAG", viterbi_core_ip.v), which holds in normal
-# operation. After this upset no metric is that small: no minimum is found,
-# delta stays at its old value (0 on a clean stream), so nothing is ever
-# subtracted, and the saturating metrics cannot wrap round either. The
-# traceback then starts from a stale address and uo_out[7:6] no longer
-# changes: on a clean stream about one decoded bit in twenty is wrong, until a
-# reset. With full-range metrics that wrap (PMW = 0, the chip before c56b2a5)
-# the same upset passed: the decoder came back by itself within 30 bits.
+# Second chip, with 4-bit saturating metrics (PMW = 4). The core looks for the
+# minimum metric among those of at most MAG = 3 only ("the minimum is at most
+# MAG", viterbi_core_ip.v), which holds in normal operation. After this upset
+# no metric is that small. Until 708a44a no minimum was found, delta kept its
+# old value (0 on a clean stream), nothing was subtracted and the saturating
+# metrics stayed at the top: the traceback started from a stale address and
+# about one decoded bit in twenty was wrong, until a reset (this test failed;
+# it passed with full-range metrics that wrap, PMW = 0). Since 708a44a a sweep
+# with no metric of MAG or less takes MAG off every metric.
 @vtest(v1=False, rtl_only=True)
 async def test_upset_recovery_metrics_above_mag(dut):
     """RTL only, second chip: after an upset that leaves every path metric
-    above MAG the decoder goes on by itself, as after any other upset. (The
-    wrong bits come one in twenty or so: the window checked is longer.)"""
+    above MAG the decoder goes on by itself, as after any other upset. (Before
+    the fix the wrong bits came one in twenty or so: the window is longer.)"""
     await _upset_run(dut, _upsets_v2_above_mag(dut), gap=16 * D, win=8 * D)
 
 
 async def _upset_run(dut, upsets, gap=8 * D, win=2 * D):
     """Upsets one after another into a stream with valid held high: `gap`
     symbols apart, and the last `win` decoded bits before the next upset must
-    be right (possibly shifted)."""
+    be right (possibly shifted). An upset given a fifth item, True, goes in
+    while valid is held low and the core idles."""
     clock = Clock(dut.clk, 10, unit="ns")
     cocotb.start_soon(clock.start())
     dut.core_check_off.value = 1
@@ -2051,9 +2071,10 @@ async def _upset_run(dut, upsets, gap=8 * D, win=2 * D):
     st = {"sent": 0, "what": "none"}
     sender = cocotb.start_soon(_upset_stream(dut, symbols, decoded, st))
     marks = []                        # decoded-bit count when each upset went in
-    for k, (what, cond, sigs, value) in enumerate(upsets):
+    for k, (what, cond, sigs, value, *idle) in enumerate(upsets):
         while st["sent"] < gap * (k + 1):
             await RisingEdge(dut.clk)
+        st["pause"] = bool(idle and idle[0])
         for _ in range(4 * (S + D + 20)):
             await RisingEdge(dut.clk)
             if cond():
@@ -2065,6 +2086,7 @@ async def _upset_run(dut, upsets, gap=8 * D, win=2 * D):
         dut._log.info(f"upset {k + 1}: {what}, after {len(decoded)} bits")
         for sig in (sigs if isinstance(sigs, tuple) else (sigs,)):
             sig.value = (val(sig) ^ ((1 << len(sig)) - 1)) if value is None else value
+        st["pause"] = False
     await sender
 
     # Before each upset (and at the end) the last `win` decoded bits must be

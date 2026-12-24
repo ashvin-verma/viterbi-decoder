@@ -35,7 +35,8 @@ import model as ref            # noqa: E402  (test/ip/model.py)
 
 GL_TEST = base.GL_TEST
 K, M, S, D = base.K, base.M, base.S, base.D
-Q = base.V2_Q if base.V2 else 4
+ROWS = base.V2_ROWS if base.V2 else 33   # survivor rows: the model's traceback reads as many
+TIE0 = True                    # PACK = 2 compares with acs_bfly TIE0 = 1: bank 0 wins ties
 MAG = 3                        # a sure code bit that disagrees costs this much
 PMW = 4                        # metric bits (project_v2.v), saturating
 PM_MAX = (1 << PMW) - 1        # a metric is held at this, above the minimum one symbol before
@@ -116,7 +117,7 @@ class Stream:
 
     def bits(self):
         """The decoded bits, from the reference model of the core."""
-        out, peak = ref.decode(self.rx, self.doubt, K, Q, MAG, INIT, sat=PM_MAX)
+        out, peak = ref.decode(self.rx, self.doubt, K, None, MAG, INIT, sat=PM_MAX, tie0=TIE0, rows=ROWS)
         assert peak <= PM_MAX, f"reference model: stored metric {peak} above {PM_MAX}"
         return [int(b) for b in out]
 
@@ -324,13 +325,13 @@ async def test_soft_beats_hard(dut):
     e_soft = _errors(await check_stream(dut, "soft, 2.5 dB", Stream(hard, doubt)), info)
     one = Stream(hard, np.ones_like(hard))
     bits1 = await check_stream(dut, "hard, doubt 1, 2.5 dB", one)
-    wide, _ = ref.decode(one.rx, one.doubt, K, Q, MAG, INIT)
+    wide, _ = ref.decode(one.rx, one.doubt, K, None, MAG, INIT, tie0=TIE0, rows=ROWS)
     assert bits1 == [int(b) for b in wide], \
         f"hard bits with doubt 1: {_errors(bits1, wide)} bits differ from the decode with unbounded metrics"
     e_hard = _errors(bits1, info)
     zero = Stream(hard)
     bits0 = await check_stream(dut, "hard, doubt 0, 2.5 dB", zero)
-    wide, _ = ref.decode(zero.rx, zero.doubt, K, Q, MAG, INIT)
+    wide, _ = ref.decode(zero.rx, zero.doubt, K, None, MAG, INIT, tie0=TIE0, rows=ROWS)
     dut._log.info(f"2.5 dB, {n} bits: {e_hard} wrong as hard decisions with doubt 1, {_errors(bits0, info)} "
                   f"with doubt 0 ({_errors(bits0, wide)} of them changed by saturation), {e_soft} with doubts")
     assert e_hard >= 25, f"only {e_hard} errors with hard decisions: the noise is too light to compare"
@@ -686,7 +687,7 @@ def _selftest_reference(nsym, flips=None, doubts=None):
         rx[k] ^= (f >> 1 & 1, f & 1)
     for k, d in doubts.items():
         doubt[k] = (d >> 2, d & 3)
-    out, _ = ref.decode(rx, doubt, K, Q, MAG, INIT, sat=PM_MAX)
+    out, _ = ref.decode(rx, doubt, K, None, MAG, INIT, sat=PM_MAX, tie0=TIE0, rows=ROWS)
     bits = [int(b) for b in out]
     flags, fail = [], 0
     for k, b in enumerate(bits):

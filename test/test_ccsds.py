@@ -300,7 +300,7 @@ async def test_ccsds_tx_punctured_dump_for_ots_decoder(dut):
 
 
 # ------------------- transmitter -> decoder (loopback) -------------------
-DEC_D = 30 if V2 else 32   # decision depth (project_v2.v: (Q + 1) * 6; project.v: D_TB)
+DEC_D = 39 if V2 else 32   # decision depth (project_v2.v: DEPTH = ROWS + 6; project.v: D_TB)
 # The transmitter is K=7 whatever the testbench builds the decoder as (TB_K).
 DEC_K = int(os.environ.get("TB_K", "7"))
 
