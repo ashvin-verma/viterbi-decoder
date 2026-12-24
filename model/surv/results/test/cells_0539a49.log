@@ -1,0 +1,20 @@
+== 
+== -DVITERBI_LATCH
+== -DVITERBI_GF180 ../test/gf180_gate_model.v
+== -DVITERBI_SKY130 ../test/ip/sky130_cell_model.v
+== -DVITERBI_SKY130 -DVITERBI_SKY130_MUXLATCH ../test/ip/sky130_cell_model.v
+VITERBI_GF180 pack=0 gaps=1 | K=7 Q=4 soft 2: 2000 symbols, 1971 bits out | PASS bits 1971/1971 mismatches 0, clocks/symbol 36.09
+VITERBI_LATCH pack=0 gaps=0 | K=7 Q=4 hard random: 2000 symbols, 1971 bits out | PASS bits 1971/1971 mismatches 0, clocks/symbol 34.00
+VITERBI_GF180 pack=0 gaps=0 | K=7 Q=5 soft random: 2000 symbols, 1965 bits out | PASS bits 1965/1965 mismatches 0, clocks/symbol 34.00
+VITERBI_SKY130 pack=0 gaps=1 | K=7 Q=4 soft 2: 2000 symbols, 1971 bits out | PASS bits 1971/1971 mismatches 0, clocks/symbol 36.09
+VITERBI_SKY130 pack=0 gaps=0 | K=7 Q=4 hard random: 2000 symbols, 1971 bits out | PASS bits 1971/1971 mismatches 0, clocks/symbol 34.00
+VITERBI_GF180 pack=2 gaps=1 | K=7 Q=r33 soft 2: 2000 symbols, 1962 bits out | PASS bits 1962/1962 mismatches 0, clocks/symbol 36.09
+VITERBI_GF180 pack=2 gaps=0 | K=7 Q=r33 hard random: 2000 symbols, 1962 bits o | PASS bits 1962/1962 mismatches 0, clocks/symbol 34.00
+VITERBI_SKY130 pack=2 gaps=1 | K=7 Q=r33 soft 2: 2000 symbols, 1962 bits out | PASS bits 1962/1962 mismatches 0, clocks/symbol 36.09
+VITERBI_SKY130 pack=2 gaps=0 | K=7 Q=r33 hard random: 2000 symbols, 1962 bits o | PASS bits 1962/1962 mismatches 0, clocks/symbol 34.00
+VITERBI_SKY130+VITERBI_SKY130_MUXLATCH pack=2 gaps=1 | K=7 Q=r33 soft 2: 2000 symbols, 1962 bits out | PASS bits 1962/1962 mismatches 0, clocks/symbol 36.09
+VITERBI_SKY130+VITERBI_SKY130_MUXLATCH pack=2 gaps=0 | K=7 Q=r33 hard random: 2000 symbols, 1962 bits o | PASS bits 1962/1962 mismatches 0, clocks/symbol 34.00
+11 runs
+ALL PASS
+
+[exited with code 0]

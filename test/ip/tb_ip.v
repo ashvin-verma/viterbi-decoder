@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 // Replays a symbol file through viterbi_core_ip and compares every bit with the model's.
 module tb_ip;
-  parameter K = 7, Q = 4, DOUBTW = 2, N = 1000, GAPS = 0, PMW = 0, FORCE = 0;
+  parameter K = 7, Q = 4, ROWS = Q*(K-1), PACK = 0, DOUBTW = 2, N = 1000, GAPS = 0, PMW = 0, FORCE = 0;
   localparam DW = (DOUBTW > 0) ? DOUBTW : 1;
   reg clk = 0, rst = 1; always #5 clk = ~clk;
   reg v = 0; reg [5:0] x = 0; wire rdy, bv, b, done; wire [DW-1:0] cost;
@@ -11,14 +11,14 @@ module tb_ip;
   wire [2*DW-1:0] dbt = (DOUBTW > 0) ? x[3:0] : 0;
   localparam G0 = (K==5) ? 'o23 : (K==9) ? 'o561 : 'o117;
   localparam G1 = (K==5) ? 'o35 : (K==9) ? 'o753 : 'o155;
-  viterbi_core_ip #(.K(K), .Q(Q), .DOUBTW(DOUBTW), .PMW(PMW), .G0_OCT(G0), .G1_OCT(G1)) dut (
+  viterbi_core_ip #(.K(K), .ROWS(ROWS), .PACK(PACK), .DOUBTW(DOUBTW), .PMW(PMW), .G0_OCT(G0), .G1_OCT(G1)) dut (
     .clk(clk), .rst(rst), .rx_sym_valid(v), .rx_sym_ready(rdy), .rx_sym(x[5:4]), .rx_doubt(dbt),
     .force_state0(FORCE != 0), .dec_bit_valid(bv), .dec_bit(b), .sym_cost(cost), .sym_done(done));
   integer NE;
   initial begin
     if (!$value$plusargs("pre=%s", pre)) $finish;
     $readmemh({pre, ".in"}, in); $readmemb({pre, ".exp"}, ex);
-    NE = N - (Q*(K-1) + K - 1) + 1;
+    NE = N - (ROWS + K - 1) + 1;
     repeat (4) @(posedge clk); #1 rst = 0;
   end
   always @(posedge clk) begin

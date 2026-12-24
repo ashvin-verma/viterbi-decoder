@@ -11,6 +11,9 @@
 //          is loaded, and the next symbol can be taken (ready).
 // The traceback reads ROWS rows during the next symbol's sweep. So the decoded
 // bit of a symbol comes S/2 + 2 + ROWS clocks after the symbol was taken.
+// The survivor rows, the traceback and the warm-up are surv_unit: see there
+// for ROWS, NDEC (bits per traceback, for more rows than a symbol has clocks)
+// and PACK (58 or 56-bit rows at K = 7).
 //
 // Addresses. State s after symbol t lives at address rotr(s, t mod M), for the
 // metrics and for the decisions alike. With r = t mod M the oldest bit of the
@@ -44,7 +47,10 @@
 //     event. So hard decisions are better given with a doubt of 1 than of 0.
 module viterbi_core_ip #(
     parameter int K      = 7,
-    parameter int Q      = 4,            // survivor rows = Q * (K-1)
+    parameter int Q      = 4,            // survivor rows = Q * (K-1), unless ROWS is given
+    parameter int ROWS   = Q * (K-1),    // decision depth = ROWS + K-1 - 2*(NDEC-1)
+    parameter int NDEC   = 1,            // bits decoded per traceback
+    parameter int PACK   = 0,            // packed survivor rows: 1 = 58, 2 = 56 bits at K = 7
     parameter int G0_OCT = 'o117,        // bit i taps the input i symbols ago
     parameter int G1_OCT = 'o155,
     parameter int DOUBTW = 2,            // bits of doubt per code bit, 0 = hard only
@@ -84,15 +90,14 @@ module viterbi_core_ip #(
   localparam int MAG  = (1 << DW) - 1;
   localparam int W    = (PMW > 0) ? PMW : $clog2(SPREAD * MAG + 1);
   localparam int PW   = $clog2(M);
-  localparam int QW   = (Q > 1) ? $clog2(Q) : 1;
   localparam logic [K-1:0] G0 = K'(G0_OCT);
   localparam logic [K-1:0] G1 = K'(G1_OCT);
 
   generate
     if (!G0[0] || !G0[M] || !G1[0] || !G1[M])
       initial $fatal(1, "viterbi_core_ip: generators must tap the first and last bit");
-    if (Q*M > S/2 + 1)
-      initial $fatal(1, "viterbi_core_ip: traceback longer than a symbol period");
+    if (ROWS - NDEC + 1 > NDEC * (S/2 + 2) - 1)
+      initial $fatal(1, "viterbi_core_ip: traceback longer than NDEC symbol periods");
     if ((1 << W) < 2*MAG + 2)
       initial $fatal(1, "viterbi_core_ip: PMW too small");
     if (LEND && W < 4)
@@ -136,22 +141,15 @@ module viterbi_core_ip #(
     end
   endgenerate
 
-  // ---- row / rotation counter: digits {q, p}, moves on after COMMIT ----
-  // Values that are no digit are left by the next step (>= in the wrap).
+  // ---- rotation counter: moves on after COMMIT ----
+  // A value that is no rotation is left by the next step (>= in the wrap).
   reg [PW-1:0] p;
-  reg [QW-1:0] q;
   wire         p_last = (p >= PW'(M - 1));
-  wire         q_last = (q >= QW'(Q - 1));
   always_ff @(posedge clk or posedge rst) begin
-    if (rst) begin
-      p <= '0; q <= '0;
-    end else if (commit) begin
-      p <= p_last ? '0 : p + 1'b1;
-      if (p_last) q <= q_last ? '0 : q + 1'b1;
-    end
+    if (rst)         p <= '0;
+    else if (commit) p <= p_last ? '0 : p + 1'b1;
   end
   wire [M-1:0] p_oh = M'(1) << p;
-  wire [Q-1:0] q_oh = Q'(1) << q;
   wire [M-1:0] flip;
   genvar gb, gf;
   generate
@@ -177,8 +175,9 @@ module viterbi_core_ip #(
     end
   endgenerate
   wire [M-1:0] a0 = {^cnt, cnt};         // the bank 0 address of butterfly cnt
-  wire d0 = ^(a0 & m0) ^ sym[1];         // expected bit disagrees with the received one
-  wire d1 = ^(a0 & m1) ^ sym[0];
+  wire [1:0] lab = {^(a0 & m0), ^(a0 & m1)};
+  wire d0 = lab[1] ^ sym[1];             // expected bit disagrees with the received one
+  wire d1 = lab[0] ^ sym[0];
   wire [DW:0] bm_e = (DW+1)'( d0 ? mag0 : '0) + (DW+1)'( d1 ? mag1 : '0);
   wire [DW:0] bm_n = (DW+1)'(!d0 ? mag0 : '0) + (DW+1)'(!d1 ? mag1 : '0);
 
@@ -206,12 +205,13 @@ module viterbi_core_ip #(
   wire [W-1:0]  pm_wr1  = lent ? W'(lend_wr[7:4]) : pm1_q;
   assign lend_rd = {4'(rd1), 4'(rd0)};
 
-  pm_mem #(.M(M), .W(W)) u_pm (
+  pm_mem #(.M(M), .W(W), .DEC(PACK == 0)) u_pm (
     .clk(clk), .cnt(pm_cnt), .run(pm_run), .flip(pm_flip),
     .rd0(rd0), .rd1(rd1), .wr0(pm_wr0), .wr1(pm_wr1), .dec0(dec0_q & ~lent), .dec1(dec1_q & ~lent),
     .wr_cnt(wr_cnt), .dec_row(dec_row)
   );
-  acs_bfly #(.W(W), .BW(DW+1), .DW(DW), .SAT(PMW > 0)) u_acs (
+  // PACK = 2 needs the tie rule that leaves no split at equal branch costs
+  acs_bfly #(.W(W), .BW(DW+1), .DW(DW), .TIE0(PACK == 2), .SAT(PMW > 0)) u_acs (
     .pm0(in0), .pm1(in1), .bm_e(bm_e), .bm_n(bm_n), .delta(delta),
     .nx0(nx0), .nx1(nx1), .dec0(dn0), .dec1(dn1)
   );
@@ -248,77 +248,28 @@ module viterbi_core_ip #(
       best_m <= cand; best_bank <= pick1; best_n <= wr_cnt;
     end
   end
+  // No metric of MAG or less in a whole sweep cannot happen in normal running (the minimum is at most
+  // MAG), only after an upset. Then every metric is above MAG, so taking MAG off is safe, and it brings
+  // them back down: with saturating metrics nothing else would (they stay pinned at the top).
   always_ff @(posedge clk or posedge rst) begin
     if (rst)         delta <= '0;
-    else if (commit) delta <= best_m;
+    else if (commit) delta <= best_v ? best_m : DW'(MAG);
   end
   assign sym_cost = best_m;
   assign sym_done = commit;
 
-  // ---- warm-up: the first bit is out after ROWS + M symbols ----
-  reg wrapped, warm;
-  wire warm_nx = warm | (wrapped & p_last);
-  always_ff @(posedge clk or posedge rst) begin
-    if (rst) begin
-      wrapped <= 1'b0; warm <= 1'b0;
-    end else if (commit) begin
-      if (p_last & q_last) wrapped <= 1'b1;
-      warm <= warm_nx;
-    end
-  end
-
   // ---- survivors and traceback ----
   // Loaded in COMMIT with this symbol's row and best address; then one row a
-  // clock, newest first. The counter {q, p} has moved on to the row that will
-  // be written next, which is the oldest: the burst ends there. The decision
-  // there names the oldest bit of the state before that symbol, the input bit
-  // of M symbols earlier (D = ROWS + M symbols of decision depth).
-  reg           tb_busy;
-  reg  [M-1:0]  tb_a;
-  reg  [PW-1:0] tb_p;
-  reg  [QW-1:0] tb_q;
-  reg           out_v, out_b, force_q;
-  wire          tb_bit;
-  wire [M-1:0]  tb_poh = M'(1) << tb_p;
-  wire [Q-1:0]  tb_qoh = Q'(1) << tb_q;
-  wire [M-1:0]  tb_flip;
-  generate
-    for (gb = 0; gb < M; gb = gb + 1) begin : g_tbflip
-      assign tb_flip[gb] = tb_poh[M-1-gb];
-    end
-  endgenerate
-  wire [M-1:0]  tb_nx   = tb_a ^ (tb_flip & {M{tb_bit}});
-  wire          tb_end  = (tb_p == p) && (tb_q == q);
-  wire [M-1:0]  best_a  = {^best_n, best_n} ^ (flip & {M{best_bank}});
-
-  surv_mem #(.M(M), .Q(Q)) u_surv (
-    .clk(clk), .wr_en(drain), .wq_oh(q_oh), .wp_oh(p_oh), .row(dec_row),
-    .rq_oh(tb_qoh), .rp_oh(tb_poh), .rd_addr(tb_a), .rd_bit(tb_bit)
+  // clock, newest first.
+  wire [M-1:0] best_a = {^best_n, best_n} ^ (flip & {M{best_bank}});
+  wire         tb_busy;
+  surv_unit #(.M(M), .ROWS(ROWS), .NDEC(NDEC), .PACK(PACK), .G0_OCT(G0_OCT), .G1_OCT(G1_OCT)) u_surv (
+    .clk(clk), .rst(rst),
+    .dec_row(dec_row), .run(sweep), .lab(lab), .dec0(dec0_q), .dec1(dec1_q),
+    .drain(drain), .commit(commit), .p(p), .best_a(best_a), .force_state0(force_state0),
+    .busy(tb_busy), .dec_bit_valid(dec_bit_valid), .dec_bit(dec_bit)
   );
-
-  always_ff @(posedge clk or posedge rst) begin
-    if (rst) begin
-      tb_busy <= 1'b0; out_v <= 1'b0; force_q <= 1'b0;
-    end else begin
-      force_q <= force_state0;
-      tb_busy <= commit ? warm_nx : (tb_busy & ~tb_end);
-      out_v   <= tb_busy & tb_end & ~commit;
-    end
-  end
-  always_ff @(posedge clk) begin
-    if (commit) begin
-      tb_a <= (force_state0 | force_q) ? '0 : best_a;
-      tb_p <= p;
-      tb_q <= q;
-    end else begin                       // runs on idly after the burst
-      tb_a <= tb_nx;
-      tb_p <= (tb_p == '0) ? PW'(M - 1) : tb_p - 1'b1;
-      if (tb_p == '0) tb_q <= (tb_q == '0) ? QW'(Q - 1) : tb_q - 1'b1;
-    end
-    if (tb_busy & tb_end) out_b <= |(tb_nx & tb_flip);
-  end
-  assign dec_bit_valid = out_v;
-  assign dec_bit       = out_b;
+  wire _unused_tb = &{tb_busy, 1'b0};
 endmodule
 
 `default_nettype wire
